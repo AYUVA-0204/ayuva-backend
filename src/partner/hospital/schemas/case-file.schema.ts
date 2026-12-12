@@ -85,9 +85,13 @@ export class PartnerMedicineUse {
   @Prop({ trim: true }) unit?: string;
   @Prop({ trim: true }) batchNo?: string;
 
-  // Held and refused doses are recorded too, with the reason.
-  @Prop({ type: String, enum: ['given', 'held', 'refused'], required: true })
-  outcome: 'given' | 'held' | 'refused';
+  // Held, refused, and missed doses are recorded too, with the reason.
+  @Prop({
+    type: String,
+    enum: ['given', 'held', 'refused', 'missed'],
+    required: true,
+  })
+  outcome: 'given' | 'held' | 'refused' | 'missed';
   @Prop({ trim: true }) reason?: string;
 
   @Prop({ required: true }) at: Date;

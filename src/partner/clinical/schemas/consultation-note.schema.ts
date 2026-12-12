@@ -28,6 +28,8 @@ export class NoteVitals {
   @Prop() respiratoryRate?: string;
   @Prop() weight?: string;
   @Prop() height?: string;
+  @Prop() bmi?: string;
+  @Prop() sugar?: string;
 }
 export const NoteVitalsSchema = SchemaFactory.createForClass(NoteVitals);
 

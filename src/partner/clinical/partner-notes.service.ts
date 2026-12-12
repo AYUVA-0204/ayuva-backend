@@ -489,6 +489,8 @@ export class PartnerNotesService {
         respiratoryRate: v.respiratoryRate ?? '',
         weight: v.weight ?? '',
         height: v.height ?? '',
+        bmi: v.bmi ?? '',
+        sugar: v.sugar ?? '',
       },
       structuringSource: n.structuringSource,
       diagnoses: (n.diagnoses ?? []).map((d) => ({

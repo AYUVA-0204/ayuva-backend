@@ -216,6 +216,15 @@ export class AdmissionDepositDto {
   reference?: string;
 }
 
+export class AdmitVitalsDto {
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(10) @Max(300) hr?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(40) @Max(100) spo2?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(4) @Max(80) rr?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(40) @Max(300) systolic?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(20) @Max(200) diastolic?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(25) @Max(45) tempC?: number;
+}
+
 export class AdmitDto {
   @ApiPropertyOptional({
     description: 'The emergency visit this admission ends',
@@ -293,6 +302,14 @@ export class AdmitDto {
   @ValidateNested()
   @Type(() => AdmissionDepositDto)
   deposit?: AdmissionDepositDto;
+  @ApiPropertyOptional({
+    type: () => AdmitVitalsDto,
+    description: 'Vitals carried over from OPD consultation or ER triage',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdmitVitalsDto)
+  vitals?: AdmitVitalsDto;
 }
 
 export class SetDietDto {
@@ -311,8 +328,8 @@ export class SetDietDto {
 }
 
 export class TransferDto {
-  @ApiProperty() @IsMongoId() wardId: string;
-  @ApiProperty() @IsMongoId() bedId: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() wardId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() bedId?: string;
   @ApiPropertyOptional({
     enum: ['female', 'male', 'other'],
     description:

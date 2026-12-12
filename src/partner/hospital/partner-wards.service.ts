@@ -395,6 +395,14 @@ export class PartnerWardsService {
     });
     if (visit) await this.visits.carryToWard(actor, visit, admission._id);
     if (emergency) await this.er.carryToWard(actor, emergency, admission);
+    if (dto.vitals && !visit && !emergency) {
+      await this.caseFile.seedInitialVitals(
+        actor,
+        admission._id,
+        dto.vitals,
+        actor.member.fullName,
+      );
+    }
     const deposit = dto.deposit
       ? await this.receipts.create(actor, {
           admissionId: admission.id,
@@ -439,15 +447,63 @@ export class PartnerWardsService {
       throw new BadRequestException(
         'Only an admitted patient can be transferred',
       );
-    if (
-      admission.wardId.toString() === dto.wardId &&
-      admission.bedId.toString() === dto.bedId
-    ) {
-      throw new BadRequestException('Choose a different bed');
-    }
     const attending = dto.attendingMemberId
       ? await this.activeMember(actor, dto.attendingMemberId)
       : undefined;
+    const sameBed =
+      (!dto.wardId && !dto.bedId) ||
+      (dto.wardId === admission.wardId.toString() &&
+        dto.bedId === admission.bedId.toString());
+
+    if (sameBed) {
+      const doctorChanged =
+        attending && !admission.attendingMemberId?.equals(attending._id);
+      const deptChanged =
+        dto.department && dto.department !== admission.department;
+      if (!doctorChanged && !deptChanged) {
+        throw new BadRequestException(
+          'Choose a different bed or a new attending doctor',
+        );
+      }
+      admission.transfers.push({
+        at: new Date(),
+        fromWardName: admission.wardName,
+        fromBedLabel: admission.bedLabel,
+        toWardName: admission.wardName,
+        toBedLabel: admission.bedLabel,
+        fromDepartment: admission.department,
+        toDepartment: dto.department ?? admission.department,
+        reason:
+          dto.reason ||
+          (attending ? `Handed over to ${attending.fullName}` : 'Doctor handover'),
+        byName: actor.member.fullName,
+      });
+      if (dto.department) admission.department = dto.department;
+      if (attending) {
+        admission.attendingMemberId = attending._id;
+        admission.attendingName = attending.fullName;
+      }
+      await admission.save();
+      await this.notifyChange(
+        actor,
+        admission,
+        'Doctor handover',
+        `${admission.patientName} (${admission.wardName} / ${admission.bedLabel}) handed over${attending ? ` to ${attending.fullName}` : ''}${dto.reason ? ` — ${dto.reason}` : ''}.`,
+        attending,
+      );
+      await this.recordAdmission(actor, admission, {
+        change: 'doctor_handover',
+        ward: admission.wardName,
+        bed: admission.bedLabel,
+        ...(attending ? { attending: attending.fullName } : {}),
+      });
+      await this.afterBedChange(actor);
+      return this.admissionResponse(admission);
+    }
+
+    if (!dto.wardId || !dto.bedId) {
+      throw new BadRequestException('Choose both the ward and bed');
+    }
     const gender = admission.gender ?? dto.gender;
     this.assertWardAdmits(await this.loadWard(actor, dto.wardId), gender);
     const newWard = await this.claimBed(

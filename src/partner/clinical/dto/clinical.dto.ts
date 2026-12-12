@@ -160,6 +160,16 @@ export class NoteVitalsDto {
   @IsString()
   @MaxLength(30)
   height?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  bmi?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  sugar?: string;
 }
 
 export class CreateNoteDto {

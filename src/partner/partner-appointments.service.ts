@@ -398,6 +398,27 @@ export class PartnerAppointmentsService {
     return this.one(userId, id, AuditAction.PARTNER_APPOINTMENT_UPDATE, 'completed');
   }
 
+  async markNoShow(userId: string, id: string) {
+    const { appointment } = await this.load(userId, id);
+    if (appointment.status !== AppointmentStatus.CONFIRMED) {
+      throw new BadRequestException('Only a confirmed appointment can be marked as no-show');
+    }
+    appointment.status = AppointmentStatus.NO_SHOW;
+    await appointment.save();
+    await this.releaseSlot(appointment.slotId);
+    this.live.slotOpened(appointment.slotId.toString());
+    await this.reminders.cancelAppointmentReminder(appointment.id);
+    await this.reminders.cancelFollowUpReminder(appointment.id);
+    await this.sharing.revokeForAppointment(appointment.id, 'appointment_no_show');
+    await this.notify(
+      appointment,
+      'booking_changed',
+      'Missed appointment',
+      'Your appointment was marked as a no-show.',
+    );
+    return this.one(userId, id, AuditAction.PARTNER_APPOINTMENT_UPDATE, 'no_show');
+  }
+
   /**
    * Books a linked patient straight into an open slot: the inline scheduler in
    * the referral and dashboard drawers. A referral the booking answers gets a

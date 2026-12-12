@@ -118,9 +118,9 @@ export class RecordMedicineUseDto {
   @MaxLength(60)
   batchNo?: string;
 
-  @ApiProperty({ enum: ['given', 'held', 'refused'] })
-  @IsIn(['given', 'held', 'refused'])
-  outcome: 'given' | 'held' | 'refused';
+  @ApiProperty({ enum: ['given', 'held', 'refused', 'missed'] })
+  @IsIn(['given', 'held', 'refused', 'missed'])
+  outcome: 'given' | 'held' | 'refused' | 'missed';
 
   @ApiPropertyOptional({
     description: 'Required when a dose is held or refused',

@@ -527,6 +527,14 @@ export class PartnerController {
     return this.appointments.complete(u.sub, id);
   }
 
+  @Post('appointments/:id/no-show')
+  @HttpCode(200)
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.APPOINTMENTS_MANAGE)
+  markNoShow(@CurrentUser() u: JwtPayload, @Param('id') id: string) {
+    return this.appointments.markNoShow(u.sub, id);
+  }
+
   @Post('appointments/:id/follow-up')
   @UseGuards(PartnerPermGuard)
   @RequirePerm(Perm.APPOINTMENTS_MANAGE)

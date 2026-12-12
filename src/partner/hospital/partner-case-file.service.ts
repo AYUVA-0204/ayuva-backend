@@ -1,4 +1,5 @@
 import { slotNow } from './clock';
+import { doseTimes } from '../clinical/dose-times';
 import {
   BadRequestException,
   ConflictException,
@@ -340,7 +341,159 @@ export class PartnerCaseFileService {
         at: u.at.toISOString(),
         byName: u.byName,
       })),
+      mar: await this.buildMar(a, fromPharmacy, uses),
     };
+  }
+
+  /** Builds today's Ward Medication Administration Record (MAR) slots: Due / Given / Missed. */
+  private async buildMar(
+    a: AdmissionDocument,
+    fromPharmacy: Array<{
+      name: string;
+      dose: string;
+      route: string | null;
+      frequency: string | null;
+      unit: string | null;
+      batches: Array<{ batchNo: string }>;
+    }>,
+    uses: MedicineUseDocument[],
+  ) {
+    const stayLines = await this.stayRxLines(a);
+    const medMap = new Map<
+      string,
+      {
+        name: string;
+        dose: string;
+        route: string | null;
+        frequency: string;
+        unit: string | null;
+        batchNo: string | null;
+      }
+    >();
+    for (const p of fromPharmacy) {
+      const key = p.name.trim().toLowerCase();
+      if (!medMap.has(key)) {
+        medMap.set(key, {
+          name: p.name,
+          dose: p.dose,
+          route: p.route,
+          frequency: p.frequency || 'OD',
+          unit: p.unit,
+          batchNo: p.batches[0]?.batchNo ?? null,
+        });
+      }
+    }
+    for (const { medicine } of stayLines) {
+      const key = medicine.name.trim().toLowerCase();
+      if (!medMap.has(key)) {
+        medMap.set(key, {
+          name: medicine.name,
+          dose: medicine.dosage ?? '',
+          route: null,
+          frequency: medicine.frequency || 'OD',
+          unit: null,
+          batchNo: null,
+        });
+      }
+    }
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    const nowHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const todayUsesByMed = new Map<string, MedicineUseDocument[]>();
+    for (const u of uses) {
+      if (u.at.toISOString().slice(0, 10) !== todayStr) continue;
+      const k = u.name.trim().toLowerCase();
+      todayUsesByMed.set(k, [...(todayUsesByMed.get(k) ?? []), u]);
+    }
+    const entries: Array<{
+      key: string;
+      name: string;
+      dose: string;
+      route: string | null;
+      frequency: string;
+      scheduledTime: string;
+      status: 'due' | 'given' | 'missed' | 'held' | 'refused';
+      recordedAt: string | null;
+      byName: string | null;
+      reason: string | null;
+      unit: string | null;
+      batchNo: string | null;
+    }> = [];
+    for (const [k, med] of medMap) {
+      const times = doseTimes(med.frequency);
+      const slots = times.length ? times : ['09:00'];
+      const dayLogs = [...(todayUsesByMed.get(k) ?? [])].sort(
+        (x, y) => x.at.getTime() - y.at.getTime(),
+      );
+      slots.forEach((time, idx) => {
+        const log = dayLogs[idx];
+        const status: 'due' | 'given' | 'missed' | 'held' | 'refused' = log
+          ? log.outcome
+          : time < nowHHmm &&
+              Number(nowHHmm.slice(0, 2)) * 60 +
+                Number(nowHHmm.slice(3, 5)) -
+                (Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))) >
+                120
+            ? 'missed'
+            : 'due';
+        entries.push({
+          key: `${k}:${time}`,
+          name: med.name,
+          dose: med.dose,
+          route: med.route,
+          frequency: med.frequency,
+          scheduledTime: time,
+          status,
+          recordedAt: log ? log.at.toISOString() : null,
+          byName: log ? log.byName : null,
+          reason: log?.reason ?? null,
+          unit: med.unit,
+          batchNo: med.batchNo,
+        });
+      });
+    }
+    return entries.sort((x, y) =>
+      x.scheduledTime.localeCompare(y.scheduledTime),
+    );
+  }
+
+  /** Seeds initial vitals on ward admission when carried over from OPD/ER/consultation. */
+  async seedInitialVitals(
+    actor: PartnerActor,
+    admissionId: Types.ObjectId,
+    vitals: {
+      hr?: number;
+      spo2?: number;
+      rr?: number;
+      systolic?: number;
+      diastolic?: number;
+      tempC?: number;
+    },
+    byName: string,
+  ) {
+    if (
+      vitals.hr == null &&
+      vitals.spo2 == null &&
+      vitals.rr == null &&
+      vitals.systolic == null &&
+      vitals.diastolic == null &&
+      vitals.tempC == null
+    ) {
+      return;
+    }
+    await this.vitalModel.create({
+      providerId: actor.provider._id,
+      admissionId,
+      at: new Date(),
+      hr: vitals.hr,
+      spo2: vitals.spo2,
+      rr: vitals.rr,
+      systolic: vitals.systolic,
+      diastolic: vitals.diastolic,
+      tempC: vitals.tempC,
+      source: 'manual',
+      byName: `${byName} (admission)`,
+    });
   }
 
   private async labs(a: AdmissionDocument) {
