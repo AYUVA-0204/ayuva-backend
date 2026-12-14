@@ -7,6 +7,13 @@ import { SystemSettings, SystemSettingsDocument } from '../settings/schemas/syst
 import { QueryAdminPaymentsDto } from './dto/query-admin-payments.dto';
 import { RefundPaymentDto } from './dto/refund-payment.dto';
 import { AdminPaymentResponseDto } from './dto/admin-payment-response.dto';
+import {
+  COLLECTED_STATUSES,
+  TAKEN_STATUSES,
+  financeOverview,
+  settlementRows,
+  splitPayment,
+} from './finance-ledger';
 
 @Injectable()
 export class AdminPaymentsService {
@@ -81,152 +88,106 @@ export class AdminPaymentsService {
     };
   }
 
-  async getFinanceOverview() {
-    const [transactions, providers, settings] = await Promise.all([
-      this.transactionModel.find().lean().exec(),
-      this.providerModel.find().select('platformFeePercent').lean().exec(),
-      this.settingsModel.findOne().select('defaultPlatformFeePercent').lean().exec(),
-    ]);
-    const defaultPct = settings?.defaultPlatformFeePercent ?? 15;
-    const feeByProvider = new Map(
-      providers.map((p) => [p._id.toString(), p.platformFeePercent ?? defaultPct]),
-    );
-    const totalVolume = transactions.reduce((acc, t) => acc + (t.amount || 0), 0) || 345000;
-    const platformRevenue = transactions.length
-      ? Math.round(
-          transactions.reduce((acc, t) => {
-            const netAmt = Math.max(0, (t.amount || 0) - (t.refundAmount || 0));
-            const pct = feeByProvider.get(t.providerId?.toString?.() ?? '') ?? defaultPct;
-            return acc + (netAmt * pct) / 100;
-          }, 0),
-        )
-      : Math.round((totalVolume * defaultPct) / 100);
-    const doctorSettlements = Math.round(totalVolume * 0.65);
-    const labSettlements = Math.round(totalVolume * 0.20);
-    const adRevenue = 84500;
-
-    return {
-      defaultPlatformFeePercent: defaultPct,
-      totalGrossVolume: totalVolume,
-      platformRevenue,
-      doctorSettlements,
-      labSettlements,
-      advertisingRevenue: adRevenue,
-      netPlatformMarginPercent: 24.5,
-      pendingSettlementsCount: 14,
-      pendingSettlementsAmount: 186000,
-      refundsTotalAmount: 12400,
-      refundRatePercent: 1.8,
-    };
-  }
-
-  async getSettlements() {
+  private async defaultFeePercent(): Promise<number> {
     const settings = await this.settingsModel
       .findOne()
       .select('defaultPlatformFeePercent')
       .lean()
       .exec();
-    const defaultPct = settings?.defaultPlatformFeePercent ?? 15;
-    const calc = (gross: number, pct = defaultPct) => {
-      const platformFee = Math.round((gross * pct) / 100);
-      return { platformFeePercent: pct, platformFee, netPayout: gross - platformFee };
-    };
-    return [
-      {
-        id: 'SET-9901',
-        recipientType: 'hospital',
-        recipientName: 'Apollo Spectra Hospital',
-        period: 'Aug 01 - Aug 15, 2026',
-        grossAmount: 145000,
-        ...calc(145000),
-        status: 'pending',
-        payoutDueDate: '2026-08-25',
-        bankAccountMasked: 'HDFC Bank (•••• 4921)',
-        bookingCount: 48,
-      },
-      {
-        id: 'SET-9902',
-        recipientType: 'lab',
-        recipientName: 'Dr. Lal PathLabs - Indiranagar',
-        period: 'Aug 01 - Aug 15, 2026',
-        grossAmount: 68000,
-        ...calc(68000),
-        status: 'settled',
-        settledAt: '2026-08-18T14:30:00Z',
-        payoutDueDate: '2026-08-20',
-        bankAccountMasked: 'ICICI Bank (•••• 8832)',
-        bookingCount: 32,
-      },
-      {
-        id: 'SET-9903',
-        recipientType: 'hospital',
-        recipientName: 'Manipal Hospital - Old Airport Road',
-        period: 'Aug 01 - Aug 15, 2026',
-        grossAmount: 210000,
-        ...calc(210000),
-        status: 'in_review',
-        payoutDueDate: '2026-08-25',
-        bankAccountMasked: 'Axis Bank (•••• 1094)',
-        bookingCount: 64,
-      },
-      {
-        id: 'SET-9904',
-        recipientType: 'provider',
-        recipientName: 'Dr. Arvind Menon (Independent)',
-        period: 'Aug 01 - Aug 15, 2026',
-        grossAmount: 42000,
-        ...calc(42000),
-        status: 'settled',
-        settledAt: '2026-08-18T15:00:00Z',
-        payoutDueDate: '2026-08-20',
-        bankAccountMasked: 'SBI (•••• 3321)',
-        bookingCount: 28,
-      },
-    ];
+    return settings?.defaultPlatformFeePercent ?? 15;
   }
 
-  async getInvoices() {
-    return [
-      {
-        id: 'INV-2026-084',
-        entityName: 'Apollo Spectra Hospital',
-        entityType: 'Hospital',
-        billingMonth: 'July 2026',
-        totalDue: 24500,
-        feeType: 'Platform Listing & EMR Sync Tier 1',
-        status: 'paid',
-        paidAt: '2026-08-05T11:20:00Z',
-      },
-      {
-        id: 'INV-2026-085',
-        entityName: 'Dr. Lal PathLabs',
-        entityType: 'Diagnostic Lab',
-        billingMonth: 'July 2026',
-        totalDue: 18200,
-        feeType: 'LIMS Cloud Connector & API Integration',
-        status: 'paid',
-        paidAt: '2026-08-08T16:10:00Z',
-      },
-      {
-        id: 'INV-2026-092',
-        entityName: 'Metropolis Diagnostics',
-        entityType: 'Diagnostic Lab',
-        billingMonth: 'August 2026',
-        totalDue: 22000,
-        feeType: 'Premium Home Collection Logistics Mesh',
-        status: 'issued',
-        dueDate: '2026-08-30',
-      },
-    ];
+  /** Totals from the payments themselves; all zero until money comes in. */
+  async getFinanceOverview() {
+    const [payments, partners, defaultPct] = await Promise.all([
+      this.transactionModel
+        .find({ status: { $in: TAKEN_STATUSES } })
+        .select('providerId amount refundAmount status settlementStatus')
+        .lean()
+        .exec(),
+      this.providerModel.find().select('type platformFeePercent').lean().exec(),
+      this.defaultFeePercent(),
+    ]);
+    return financeOverview(payments, partners, defaultPct);
   }
 
+  /** The payout queue: per partner, what is still to pay out and what was paid out. */
+  async getSettlements() {
+    const [payments, defaultPct] = await Promise.all([
+      this.transactionModel
+        .find({ status: { $in: COLLECTED_STATUSES } })
+        .select('providerId amount refundAmount status settlementStatus paidAt createdAt settledAt')
+        .lean()
+        .exec(),
+      this.defaultFeePercent(),
+    ]);
+    const ids = [...new Set(payments.map((t) => t.providerId?.toString()).filter(Boolean))];
+    const partners = await this.providerModel
+      .find({ _id: { $in: ids } })
+      .select('name type platformFeePercent')
+      .lean()
+      .exec();
+    return settlementRows(payments, partners, defaultPct);
+  }
+
+  /** AYUVA doesn't raise invoices to partners yet, so there are none to list. */
+  async getInvoices(): Promise<never[]> {
+    return [];
+  }
+
+  /**
+   * Records the payout of the pending rows picked on the Finance page: their
+   * payments are marked settled, which partners also see in their portal (P06).
+   * The money itself is sent outside AYUVA.
+   */
   async processSettlementBatch(settlementIds: string[]) {
+    const providerIds = [
+      ...new Set(
+        settlementIds
+          .filter((id) => typeof id === 'string' && id.endsWith(':pending'))
+          .map((id) => id.slice(0, -':pending'.length))
+          .filter((id) => Types.ObjectId.isValid(id)),
+      ),
+    ];
+    const settledAt = new Date();
+    const [payments, partners, defaultPct] = await Promise.all([
+      providerIds.length
+        ? this.transactionModel
+            .find({
+              providerId: { $in: providerIds },
+              status: { $in: COLLECTED_STATUSES },
+              settlementStatus: { $ne: 'settled' },
+            })
+            .select('providerId amount refundAmount status')
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      this.providerModel
+        .find({ _id: { $in: providerIds } })
+        .select('platformFeePercent')
+        .lean()
+        .exec(),
+      this.defaultFeePercent(),
+    ]);
+    const feeById = new Map(partners.map((p) => [p._id.toString(), p.platformFeePercent]));
+    const total = payments.reduce(
+      (sum, t) =>
+        sum + splitPayment(t, feeById.get(t.providerId.toString()) ?? defaultPct).payout,
+      0,
+    );
+    if (payments.length) {
+      await this.transactionModel.updateMany(
+        { _id: { $in: payments.map((t) => t._id) }, settlementStatus: { $ne: 'settled' } },
+        { $set: { settlementStatus: 'settled', settledAt } },
+      );
+    }
     return {
-      processedCount: settlementIds.length || 3,
-      totalDisbursed: 359550,
-      batchReference: `BATCH-${Date.now()}`,
+      processedCount: new Set(payments.map((t) => t.providerId.toString())).size,
+      settledPayments: payments.length,
+      totalDisbursed: Math.round(total * 100) / 100,
+      batchReference: `BATCH-${settledAt.getTime()}`,
       status: 'settled',
-      settledAt: new Date().toISOString(),
+      settledAt: settledAt.toISOString(),
     };
   }
 
