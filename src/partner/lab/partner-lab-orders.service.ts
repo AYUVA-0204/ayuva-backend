@@ -56,6 +56,10 @@ import {
   labelTypes,
 } from './sample-tracking';
 import { LabResult, LabResultDocument } from './schemas/lab-result.schema';
+import {
+  LabB2BAccount,
+  LabB2BAccountDocument,
+} from './schemas/b2b-account.schema';
 import { LabCatalogItemDocument } from './schemas/lab-catalog-item.schema';
 import { PartnerLabCatalogService } from './partner-lab-catalog.service';
 
@@ -187,7 +191,35 @@ export class PartnerLabOrdersService {
     @InjectModel(AuditLog.name)
     private readonly auditModel: Model<AuditLogDocument>,
     private readonly live: LiveBus,
+    @InjectModel(LabB2BAccount.name)
+    private readonly b2bModel: Model<LabB2BAccountDocument>,
   ) {}
+
+  /**
+   * The B2B account an order is billed to: the one chosen at the desk, or for a
+   * referral, the account linked to the referring organisation.
+   */
+  private async b2bAccountFor(
+    actor: PartnerActor,
+    id?: string | null,
+    referringProviderId?: Types.ObjectId,
+  ) {
+    if (id) {
+      const a = await this.b2bModel
+        .findOne({ _id: id, providerId: actor.provider._id, active: true })
+        .exec();
+      if (!a) throw new BadRequestException('That B2B account is not active');
+      return a;
+    }
+    if (!referringProviderId) return null;
+    return this.b2bModel
+      .findOne({
+        providerId: actor.provider._id,
+        linkedProviderId: referringProviderId,
+        active: true,
+      })
+      .exec();
+  }
 
   async list(actor: PartnerActor, q: LabOrdersQueryDto) {
     const filter: Record<string, unknown> = { providerId: actor.provider._id };
@@ -279,10 +311,20 @@ export class PartnerLabOrdersService {
     const now = new Date();
     const maxTat = Math.max(...items.map((i) => i.tatHours ?? 24), 0);
     const subtotal = items.reduce((s, i) => s + i.price, 0);
+    const account = await this.b2bAccountFor(
+      actor,
+      dto.b2bAccountId,
+      origin?.referral.fromProviderId,
+    );
+    // A discount typed at the desk wins; otherwise the account's agreed rate.
+    const typedDiscount = dto.discountValue ?? dto.payment?.discountValue ?? 0;
+    const useAccountRate = !typedDiscount && !!account?.discountPct;
     const pricing = computeLabOrderTotals(
       subtotal,
-      dto.discountType ?? dto.payment?.discountType,
-      dto.discountValue ?? dto.payment?.discountValue ?? 0,
+      useAccountRate
+        ? 'percent'
+        : (dto.discountType ?? dto.payment?.discountType),
+      useAccountRate ? account.discountPct : typedDiscount,
       dto.gstPct ?? dto.payment?.gstPct ?? 0,
     );
     const order = await this.orderModel.create({
@@ -308,6 +350,10 @@ export class PartnerLabOrdersService {
       appointmentId: dto.appointmentId
         ? new Types.ObjectId(dto.appointmentId)
         : undefined,
+      ...(account && {
+        b2bAccountId: account._id,
+        b2bAccountName: account.name,
+      }),
       ...(origin && {
         referralId: origin.referral._id,
         referringProviderId: origin.referral.fromProviderId,
@@ -407,6 +453,17 @@ export class PartnerLabOrdersService {
         order.collectorName = m.fullName;
       }
       changes.collector = order.collectorName ?? null;
+    }
+    if (dto.b2bAccountId !== undefined) {
+      if (dto.b2bAccountId === null) {
+        order.b2bAccountId = undefined;
+        order.b2bAccountName = undefined;
+      } else {
+        const a = await this.b2bAccountFor(actor, dto.b2bAccountId);
+        order.b2bAccountId = a!._id;
+        order.b2bAccountName = a!.name;
+      }
+      changes.b2bAccount = order.b2bAccountName ?? null;
     }
     if (dto.priority) order.priority = changes.priority = dto.priority;
     if (
@@ -1594,6 +1651,9 @@ export class PartnerLabOrdersService {
       overdue: !!o.dueAt && OPEN.includes(o.status) && o.dueAt.getTime() < now,
       deliveredAt: o.deliveredAt?.toISOString() ?? null,
       recollections: o.recollections ?? 0,
+      b2bAccount: o.b2bAccountId
+        ? { id: o.b2bAccountId.toString(), name: o.b2bAccountName ?? '' }
+        : null,
       vaultRecordId: o.vaultRecordId?.toString() ?? null,
       imaging: o.imaging.map((f) => imagingItem(f)),
       pacsUrl: o.pacsUrl ?? null,

@@ -116,6 +116,7 @@ import {
   MAX_OUTSOURCED_REPORT_BYTES,
   PartnerLabOutsourceService,
 } from './lab/partner-lab-outsource.service';
+import { PartnerLabB2BService } from './lab/partner-lab-b2b.service';
 import { LabOrderStatus } from './lab/schemas/lab-order.schema';
 import {
   AdjustStockDto,
@@ -134,6 +135,8 @@ import {
   ReleaseResultDto,
   ReleasePartialDto,
   SendOutTestDto,
+  SaveB2BAccountDto,
+  B2BStatementQueryDto,
   RemoveImagingDto,
   SampleBoardQueryDto,
   TrackScanDto,
@@ -915,7 +918,57 @@ export class PartnerLabController {
     private readonly counter: PartnerLabCounterService,
     private readonly imagingReport: PartnerImagingReportService,
     private readonly outsource: PartnerLabOutsourceService,
+    private readonly b2b: PartnerLabB2BService,
   ) {}
+
+  // ── B2B accounts (clinics, hospitals, doctors, employers on agreed terms) ─
+  @Get('b2b-accounts')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({
+    summary: "B2B accounts with this month's orders and billed total",
+  })
+  listB2B(@PartnerCtx() a: PartnerActor) {
+    return this.b2b.list(a);
+  }
+
+  @Post('b2b-accounts')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  createB2B(@PartnerCtx() a: PartnerActor, @Body() dto: SaveB2BAccountDto) {
+    return this.b2b.create(a, dto);
+  }
+
+  @Put('b2b-accounts/:id')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  updateB2B(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SaveB2BAccountDto,
+  ) {
+    return this.b2b.update(a, id, dto);
+  }
+
+  @Get('b2b-accounts/:id/statement')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: "An account's orders, discounts and amount due for a month" })
+  b2bStatement(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() q: B2BStatementQueryDto,
+  ) {
+    return this.b2b.statement(a, id, q.month);
+  }
+
+  @Get('b2b-accounts/:id/statement.pdf')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  async b2bStatementPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() q: B2BStatementQueryDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.b2b.statementPdf(a, id, q.month);
+    sendFile(res, buffer, fileName);
+  }
 
   // ── Outsourced tests (sent to another lab) ───────────────────────────────
   @Post('orders/:id/items/:testId/send-out')

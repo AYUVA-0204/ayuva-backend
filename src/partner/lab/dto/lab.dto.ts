@@ -347,6 +347,14 @@ export class CreateLabOrderDto {
   @IsMongoId({ each: true })
   testIds: string[];
 
+  @ApiPropertyOptional({
+    description:
+      'B2B account to bill; its discount applies unless a discount is given here',
+  })
+  @IsOptional()
+  @IsMongoId()
+  b2bAccountId?: string;
+
   @ApiPropertyOptional({ enum: ['lab', 'home'] })
   @IsOptional()
   @IsIn(['lab', 'home'])
@@ -396,6 +404,15 @@ export class CreateLabOrderDto {
 }
 
 export class UpdateLabOrderDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Tag the order to a B2B account for its statement (null to untag); the price is not changed',
+  })
+  @IsOptional()
+  @IsMongoId()
+  b2bAccountId?: string | null;
+
   @ApiPropertyOptional({ nullable: true, description: 'null to unassign' })
   @IsOptional()
   @IsMongoId()
@@ -715,6 +732,61 @@ export class SendOutTestDto {
   @IsString()
   @MaxLength(60)
   reference?: string;
+}
+
+export class SaveB2BAccountDto {
+  @ApiProperty() @IsString() @MinLength(2) @MaxLength(120) name: string;
+  @ApiPropertyOptional({
+    enum: ['clinic', 'hospital', 'doctor', 'corporate', 'other'],
+  })
+  @IsOptional()
+  @IsIn(['clinic', 'hospital', 'doctor', 'corporate', 'other'])
+  kind?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  contactName?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  phone?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  email?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  gstin?: string;
+  @ApiProperty({ example: 15 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPct: number;
+  @ApiPropertyOptional({
+    description:
+      'An Ayuva organisation whose referrals are tagged automatically',
+  })
+  @IsOptional()
+  @IsMongoId()
+  linkedProviderId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class B2BStatementQueryDto {
+  @ApiProperty({ example: '2026-12' })
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  month: string;
 }
 
 export class ReleasePartialDto {

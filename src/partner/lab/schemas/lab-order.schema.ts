@@ -228,6 +228,13 @@ export class PartnerLabOrder {
   @Prop()
   referringDoctorName?: string;
 
+  /** The B2B account this order is billed to (its monthly statement). */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'LabB2BAccount', index: true })
+  b2bAccountId?: Types.ObjectId;
+
+  @Prop()
+  b2bAccountName?: string;
+
   @Prop({ type: LabCollectionSchema, default: () => ({ type: 'lab' }) })
   sampleCollection: LabCollection;
 

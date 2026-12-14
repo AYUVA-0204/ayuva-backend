@@ -95,6 +95,11 @@ import {
 } from './vault/schemas/cpd.schema';
 import { PartnerCpdService } from './vault/partner-cpd.service';
 import { PartnerLabOutsourceService } from './lab/partner-lab-outsource.service';
+import { PartnerLabB2BService } from './lab/partner-lab-b2b.service';
+import {
+  LabB2BAccount,
+  LabB2BAccountSchema,
+} from './lab/schemas/b2b-account.schema';
 import {
   ResultReview,
   ResultReviewSchema,
@@ -406,6 +411,7 @@ import {
       { name: CpdActivity.name, schema: CpdActivitySchema },
       { name: CaseLogEntry.name, schema: CaseLogEntrySchema },
       { name: CpdGoal.name, schema: CpdGoalSchema },
+      { name: LabB2BAccount.name, schema: LabB2BAccountSchema },
       { name: ResultReview.name, schema: ResultReviewSchema },
       { name: MedicalCertificate.name, schema: MedicalCertificateSchema },
       { name: Teleconsult.name, schema: TeleconsultSchema },
@@ -521,6 +527,7 @@ import {
     PartnerResultsReviewService,
     PartnerCpdService,
     PartnerLabOutsourceService,
+    PartnerLabB2BService,
     PartnerTeleconsultService,
     TeleconsultGateway,
     PartnerPatientsService,
