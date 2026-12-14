@@ -917,11 +917,17 @@ export class PartnerDocumentsService {
   certificatePdf(
     rx: PrescriptionDocument,
     c: {
-      kind: 'sick' | 'fitness';
+      kind: 'sick' | 'fitness' | 'travel';
       from: Date;
       to: Date;
       days: number;
       age: number | null;
+      resumeOn?: Date | null;
+      privacy: 'diagnosis' | 'confidential';
+      purpose?: string;
+      certId: string;
+      verifyUrl: string;
+      qr: { size: number; data: ArrayLike<number> };
     },
     provider: ProviderDocument,
     brand?: DocBrand,
@@ -929,22 +935,41 @@ export class PartnerDocumentsService {
     const who = `${rx.patientName}${c.age ? `, aged ${c.age},` : ''}`;
     const condition =
       rx.diagnoses?.map((d) => d.display).join(', ') || rx.diagnosis;
+    // Confidential: the HR summary, without the condition.
+    const showCondition = c.privacy === 'diagnosis' && !!condition?.trim();
+    const days = `${c.days} day${c.days === 1 ? '' : 's'}`;
+    const seen = `This is to certify that I examined ${who} on ${fmtDate(rx.signedAt)}.`;
+    const body =
+      c.kind === 'fitness'
+        ? `${seen} ${showCondition ? `They have been under my care for ${condition} and have recovered. ` : ''}They are fit to resume their normal duties from ${fmtDate(c.from)}.`
+        : c.kind === 'travel'
+          ? `${seen} On examination they are fit for ${c.purpose?.trim() || 'travel'}${c.days > 1 ? ` from ${fmtDate(c.from)} to ${fmtDate(c.to)}` : ` on ${fmtDate(c.from)}`}.${showCondition ? ` Known condition: ${condition}.` : ''}`
+          : `${seen} ${showCondition ? `They are being treated for ${condition}` : 'They are under my care for a medical condition'} and need rest for ${days}, from ${fmtDate(c.from)} to ${fmtDate(c.to)}.${c.resumeOn ? ` They are expected to be fit to resume duty on ${fmtDate(c.resumeOn)}.` : ''}`;
     const pdf = this.head(
       new PdfBuilder({ title: 'Medical certificate' }),
       provider,
       brand,
       {
         label:
-          c.kind === 'fitness' ? 'Certificate of fitness' : 'Medical certificate',
-        right: fmtDate(rx.signedAt),
+          c.kind === 'fitness'
+            ? 'Certificate of fitness to resume duty'
+            : c.kind === 'travel'
+              ? 'Certificate of fitness for travel / sports'
+              : 'Medical certificate: sick leave',
+        right: c.certId,
       },
     );
-    pdf.text(
-      c.kind === 'fitness'
-        ? `This is to certify that I examined ${who} on ${fmtDate(rx.signedAt)}, and that they are fit to resume their normal duties from ${fmtDate(c.from)}.`
-        : `This is to certify that I examined ${who} on ${fmtDate(rx.signedAt)}. They are being treated for ${condition} and need rest for ${c.days} day${c.days === 1 ? '' : 's'}, from ${fmtDate(c.from)} to ${fmtDate(c.to)}.`,
-      { size: 11, gapAfter: 20 },
-    );
+    pdf.text(body, { size: 11, gapAfter: 8 });
+    if (c.privacy === 'confidential')
+      pdf.text(
+        'The diagnosis is not stated, to protect the patient\'s privacy. It is on record with the issuing doctor.',
+        { size: 9, gapAfter: 12 },
+      );
+    pdf.qr(c.qr, [
+      `Certificate ID ${c.certId}`,
+      'Scan, or open the link, to check it is genuine:',
+      c.verifyUrl,
+    ]);
     pdf.signature(
       [
         [rx.doctorName, rx.doctorQualifications].filter(Boolean).join(', '),

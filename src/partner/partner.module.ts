@@ -273,6 +273,12 @@ import { PartnerPrintsService } from './hospital/partner-prints.service';
 import { ScanInvitesService } from './lab/scan-invites.service';
 import { ScanInvite, ScanInviteSchema } from './lab/schemas/scan-invite.schema';
 import { PublicTrendsController } from './lab/public-trends.controller';
+import { PublicCertificatesController } from './clinical/public-certificates.controller';
+import { PartnerCertificatesService } from './clinical/partner-certificates.service';
+import {
+  MedicalCertificate,
+  MedicalCertificateSchema,
+} from './clinical/schemas/medical-certificate.schema';
 import {
   LisIngestController,
   PartnerAnalysersController,
@@ -388,6 +394,7 @@ import {
       { name: VaultNote.name, schema: VaultNoteSchema },
       { name: OrderSet.name, schema: OrderSetSchema },
       { name: ResultReview.name, schema: ResultReviewSchema },
+      { name: MedicalCertificate.name, schema: MedicalCertificateSchema },
       { name: Teleconsult.name, schema: TeleconsultSchema },
       { name: VaultFile.name, schema: VaultFileSchema },
       { name: PartnerAdmissionCharge.name, schema: PartnerAdmissionChargeSchema },
@@ -458,6 +465,7 @@ import {
     LisIngestController,
     StowController,
     PublicTrendsController,
+    PublicCertificatesController,
     ScanInvitesController,
     PublicScansController,
     PartnerDicomwebController,
@@ -474,6 +482,7 @@ import {
     PartnerPharmacySalesService,
     PartnerClaimFilesService,
     PartnerAfterRxService,
+    PartnerCertificatesService,
     PartnerLabCounterService,
     PartnerImagingReportService,
     ScanInvitesService,

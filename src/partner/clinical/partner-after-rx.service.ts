@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import * as QRCode from 'qrcode';
 import { MedicalRecordType } from '../../core/records/schemas/medical-record.schema';
 import { AppNotificationsService } from '../../notifications/app-notifications.service';
 import { PartnerDocumentsService } from '../documents/partner-documents.service';
@@ -13,6 +14,7 @@ import { tubesFor } from '../hospital/lis-tests';
 import { PartnerLisService } from '../hospital/partner-lis.service';
 import { PartnerVisitsService } from '../visits/partner-visits.service';
 import { PartnerDeskService } from './partner-desk.service';
+import { PartnerCertificatesService } from './partner-certificates.service';
 import { AfterRxDto, CertificateDto } from './dto/after-rx.dto';
 import {
   Prescription,
@@ -31,6 +33,7 @@ export class PartnerAfterRxService {
     private readonly documents: PartnerDocumentsService,
     private readonly notifications: AppNotificationsService,
     private readonly lis: PartnerLisService,
+    private readonly certificates: PartnerCertificatesService,
   ) {}
 
   async send(actor: PartnerActor, id: string, dto: AfterRxDto) {
@@ -105,21 +108,50 @@ export class PartnerAfterRxService {
     const from = new Date(`${dto.from}T00:00:00.000Z`);
     if (Number.isNaN(from.getTime()))
       throw new BadRequestException('Choose the first day');
+    // Fitness to resume duty is a single date; the others run for days.
+    const days = dto.kind === 'fitness' ? 1 : (dto.days ?? 1);
+    const to = new Date(from.getTime() + (days - 1) * 864e5);
+    const resumeOn =
+      dto.kind === 'sick' && dto.resumeOn
+        ? new Date(`${dto.resumeOn}T00:00:00.000Z`)
+        : null;
+    if (resumeOn && (Number.isNaN(resumeOn.getTime()) || resumeOn <= to))
+      throw new BadRequestException(
+        'The fit-to-resume date must be after the last day of rest',
+      );
+    const choice = {
+      kind: dto.kind,
+      from,
+      to,
+      days,
+      resumeOn,
+      privacy: dto.privacy ?? 'diagnosis',
+      purpose: dto.kind === 'travel' ? (dto.purpose ?? '') : '',
+    };
+    const cert = await this.certificates.issue(rx, actor.provider, choice);
+    const verifyUrl = this.certificates.verifyUrl(cert.certId);
     const buffer = this.documents.certificatePdf(
       rx,
       {
-        kind: dto.kind,
-        from,
-        to: new Date(from.getTime() + ((dto.days ?? 1) - 1) * 864e5),
-        days: dto.days ?? 1,
+        ...choice,
         age: desk.age,
+        certId: cert.certId,
+        verifyUrl,
+        qr: QRCode.create(verifyUrl, { errorCorrectionLevel: 'M' }).modules,
       },
       actor.provider,
       await this.documents.brand(actor.provider, rx.signatureRef),
     );
+    const label =
+      dto.kind === 'fitness'
+        ? 'Fitness certificate'
+        : dto.kind === 'travel'
+          ? 'Travel-sports fitness certificate'
+          : 'Medical certificate';
     return {
       buffer,
-      fileName: `${dto.kind === 'fitness' ? 'Fitness' : 'Medical'} certificate ${rx.patientName}.pdf`,
+      certId: cert.certId,
+      fileName: `${label} ${cert.certId} ${rx.patientName}.pdf`,
     };
   }
 
