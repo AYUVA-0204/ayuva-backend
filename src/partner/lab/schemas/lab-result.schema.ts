@@ -77,6 +77,19 @@ export class ResultCheckEntry {
 export const ResultCheckEntrySchema =
   SchemaFactory.createForClass(ResultCheckEntry);
 
+/** Finished tests sent to the patient before the rest of the order was ready. */
+@Schema({ _id: false })
+export class PartialRelease {
+  @Prop({ required: true }) at: Date;
+  @Prop({ required: true }) byName: string;
+  @Prop({ type: [String], default: [] }) tests: string[];
+  @Prop({ type: [String], default: [] }) pending: string[];
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'MedicalRecord' })
+  recordId?: Types.ObjectId;
+}
+export const PartialReleaseSchema =
+  SchemaFactory.createForClass(PartialRelease);
+
 @Schema({ timestamps: true, collection: 'partner_lab_results' })
 export class LabResult {
   @Prop({
@@ -108,6 +121,9 @@ export class LabResult {
 
   @Prop({ type: ImagingReportSchema })
   imagingReport?: ImagingReport;
+
+  @Prop({ type: [PartialReleaseSchema], default: [] })
+  partialReleases: PartialRelease[];
 
   // Interpretive comment written by the signing pathologist.
   @Prop({ default: '' })

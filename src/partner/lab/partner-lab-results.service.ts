@@ -44,6 +44,7 @@ import { PartnerTrendLinksService } from './partner-trend-links.service';
 import { ReportDispatchService } from '../../notifications/report-delivery/report-dispatch.service';
 import {
   ReleaseResultDto,
+  ReleasePartialDto,
   SaveResultDto,
   UploadReportDto,
 } from './dto/lab.dto';
@@ -473,6 +474,141 @@ export class PartnerLabResultsService {
     return { ...this.toResponse(result, order), trendLink, dispatch };
   }
 
+  /**
+   * Release Partial Report: the tests that are finished go to the patient's
+   * vault now, marked partial with the ones still in progress named; the order
+   * stays open and the full report is released as usual when the rest is done.
+   */
+  async releasePartial(
+    actor: PartnerActor,
+    orderId: string,
+    dto: ReleasePartialDto = {},
+  ) {
+    const order = await this.orders.load(actor, orderId);
+    this.assertOpen(order);
+    const result = await this.resultModel.findOne({ orderId: order._id });
+    if (!result)
+      throw new BadRequestException('Enter the results before releasing');
+    if (result.status === 'released')
+      throw new BadRequestException('This report has already been released');
+    const scan = result.imagingReport;
+    if (scan?.findings.trim() || scan?.impression.trim())
+      throw new BadRequestException(
+        'A scan report is released whole, not in parts',
+      );
+    const tests = this.withFlags(result.toObject().tests);
+    const finished = tests.filter(
+      (t) => t.values.length > 0 && t.values.every((v) => v.value.trim()),
+    );
+    const pending = tests.filter((t) => !finished.includes(t));
+    if (!finished.length)
+      throw new BadRequestException(
+        'Finish every value of at least one test to release part of the report',
+      );
+    if (!pending.length)
+      throw new BadRequestException(
+        'Every test is finished: release the full report instead',
+      );
+    const names = parameterNames(finished);
+    if (await this.qcHold(actor, names))
+      throw new BadRequestException(
+        'A QC hold covers a finished test: release it with the full report, where a hold can be overridden',
+      );
+    const checks = (result.checks ?? []).filter((c) =>
+      c.parameters.some((p) => names.includes(p)),
+    );
+    const checksNote = dto.checksNote?.trim();
+    if (checks.length && !dto.acknowledgeChecks)
+      throw new BadRequestException(
+        'Review the result checks on the finished tests and confirm before releasing',
+      );
+    if (
+      checks.some((c) => c.severity === 'hold') &&
+      (!checksNote || checksNote.length < 5)
+    )
+      throw new BadRequestException(
+        'A possible contamination is flagged on a finished test — say what was done before releasing',
+      );
+
+    const now = new Date();
+    const by = actor.member.fullName;
+    const pad = actor.member.rxPad;
+    const signer = [
+      pad?.qualifications?.trim(),
+      actor.member.registrationNumber &&
+        `Reg. ${actor.member.registrationNumber}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    // The part as signed now: the finished tests only, with this part's own note.
+    const part = {
+      ...result.toObject(),
+      tests: finished,
+      comments: dto.note?.trim() ?? '',
+      imagingReport: undefined,
+      status: 'released',
+      releasedAt: now,
+      releasedByName: by,
+      signerDetails: signer,
+    } as unknown as LabResultDocument;
+    const pdf = this.documents.labReportPdf(
+      order,
+      part,
+      actor.provider,
+      undefined,
+      await this.documents.brand(actor.provider, pad?.signatureRef),
+      [],
+      { pendingTests: pending.map((t) => t.name) },
+    );
+    const record = await this.deliver(
+      actor,
+      order,
+      pdf,
+      'application/pdf',
+      `Lab report ${order.orderNo} (partial ${result.partialReleases.length + 1}) - ${actor.provider.name}.pdf`,
+      {
+        title: 'Part of your test report is ready',
+        message: `${actor.provider.name} added the finished part of your report to your Medical Vault. The rest will follow.`,
+      },
+    );
+    result.partialReleases.push({
+      at: now,
+      byName: by,
+      tests: finished.map((t) => t.name),
+      pending: pending.map((t) => t.name),
+      recordId: record._id,
+    });
+    await result.save();
+    order.statusHistory.push({
+      at: now,
+      status: order.status,
+      byName: by,
+      note: `Partial report released: ${finished.map((t) => t.name).join(', ')}. Still in progress: ${pending.map((t) => t.name).join(', ')}`,
+    });
+    await order.save();
+    await this.audit.record({
+      actorId: actor.userId,
+      action: AuditAction.PARTNER_LAB_REPORT_RELEASE,
+      targetType: 'PartnerLabOrder',
+      targetId: order.id,
+      metadata: {
+        providerId: actor.provider.id,
+        patientId: order.patientId.toString(),
+        label: `${order.orderNo} (partial)`,
+        partial: true,
+        tests: finished.map((t) => t.name),
+        pending: pending.map((t) => t.name),
+        ...(checks.length && {
+          checks: checks.map((c) => c.code),
+          checksNote: checksNote ?? null,
+        }),
+      },
+      ipAddress: actor.ip,
+    });
+    this.live.publish(actor.provider._id, 'lab');
+    return this.toResponse(result, order);
+  }
+
   /** Uploads a finished report file (PDF/image) straight to the patient's vault. */
   async upload(
     actor: PartnerActor,
@@ -749,6 +885,7 @@ export class PartnerLabResultsService {
     buffer: Buffer,
     mimeType: string,
     fileName: string,
+    notification?: { title: string; message: string },
   ) {
     const imaging = order.items.every((i) =>
       IMAGING_CATEGORIES.includes(i.category.toLowerCase()),
@@ -770,8 +907,10 @@ export class PartnerLabResultsService {
       ].slice(0, 12),
       notification: {
         trigger: 'report_available',
-        title: 'Your test report is ready',
-        message: `${actor.provider.name} added your report for ${order.items.map((i) => i.name).join(', ')} to your Medical Vault.`,
+        title: notification?.title ?? 'Your test report is ready',
+        message:
+          notification?.message ??
+          `${actor.provider.name} added your report for ${order.items.map((i) => i.name).join(', ')} to your Medical Vault.`,
         lockScreenText: 'A new document is in your vault',
       },
     });
@@ -986,6 +1125,12 @@ export class PartnerLabResultsService {
       releasedByName: r.releasedByName ?? null,
       releasedAt: r.releasedAt?.toISOString() ?? null,
       recordId: r.recordId?.toString() ?? null,
+      partialReleases: (r.partialReleases ?? []).map((p) => ({
+        at: p.at.toISOString(),
+        byName: p.byName,
+        tests: p.tests,
+        pending: p.pending,
+      })),
       updatedAt: (r.updatedAt ?? new Date()).toISOString(),
     };
   }

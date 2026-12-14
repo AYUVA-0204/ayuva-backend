@@ -128,6 +128,7 @@ import {
   LabOrdersQueryDto,
   PrintLabelsDto,
   ReleaseResultDto,
+  ReleasePartialDto,
   RemoveImagingDto,
   SampleBoardQueryDto,
   TrackScanDto,
@@ -1331,6 +1332,21 @@ export class PartnerLabController {
   ) {
     const { buffer, fileName } = await this.results.preview(a, id);
     sendFile(res, buffer, fileName);
+  }
+
+  @Post('orders/:id/result/release-partial')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_REPORTS_RELEASE)
+  @ApiOperation({
+    summary:
+      "Release Partial Report: the finished tests to the patient's vault now, marked partial; the order stays open",
+  })
+  releasePartial(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ReleasePartialDto,
+  ) {
+    return this.results.releasePartial(a, id, dto);
   }
 
   @Post('orders/:id/result/release')

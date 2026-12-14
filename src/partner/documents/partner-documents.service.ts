@@ -425,8 +425,11 @@ export class PartnerDocumentsService {
     trendUrl?: string,
     brand?: DocBrand,
     images: ReportImage[] = [],
+    /** A partial report: the tests still in progress, named at the top. */
+    opts: { pendingTests?: string[] } = {},
   ): Buffer {
     const scan = result.imagingReport;
+    const pending = opts.pendingTests ?? [];
     const written = !!(scan?.findings.trim() || scan?.impression.trim());
     const pdf = this.head(
       new PdfBuilder({
@@ -435,7 +438,11 @@ export class PartnerDocumentsService {
       provider,
       brand,
       {
-        label: written ? 'Imaging report' : 'Laboratory report',
+        label: written
+          ? 'Imaging report'
+          : pending.length
+            ? 'Laboratory report (partial)'
+            : 'Laboratory report',
         contactSubtitle: 'Diagnostic report',
         right: order.orderNo,
       },
@@ -460,6 +467,11 @@ export class PartnerDocumentsService {
         font: 'bold',
         color: [0.75, 0.2, 0.15],
       });
+    if (pending.length)
+      pdf.text(
+        `PARTIAL REPORT — still in progress: ${pending.join(', ')}. The final report will follow.`,
+        { font: 'bold', color: [0.7, 0.42, 0.05] },
+      );
     if (scan && written) {
       pdf.heading(order.items.map((i) => i.name).join(', '), 11);
       if (scan.indication.trim())

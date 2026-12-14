@@ -701,6 +701,31 @@ export class ReleaseResultDto {
   verificationPassword?: string;
 }
 
+export class ReleasePartialDto {
+  @ApiPropertyOptional({
+    description:
+      'Confirms the checks on the finished tests were reviewed; required when any are flagged',
+  })
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeChecks?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'What was done about a possible contamination on a finished test',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  checksNote?: string;
+
+  @ApiPropertyOptional({ description: 'A comment printed on this part only' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
 export class TrackScanDto {
   @ApiProperty({ example: 'LAB-20261105-A1B2-1' })
   @IsString()
