@@ -15,6 +15,7 @@ import { PartnerLisService } from '../hospital/partner-lis.service';
 import { PartnerVisitsService } from '../visits/partner-visits.service';
 import { PartnerDeskService } from './partner-desk.service';
 import { PartnerCertificatesService } from './partner-certificates.service';
+import { plainSummary } from './plain-summary';
 import { AfterRxDto, CertificateDto } from './dto/after-rx.dto';
 import {
   Prescription,
@@ -75,6 +76,31 @@ export class PartnerAfterRxService {
           rx.followUpDate!.toISOString().slice(0, 10),
         );
         return `Follow-up booked for ${a.date} at ${a.time}`;
+      });
+    if (dto.summary)
+      await attempt(async () => {
+        const points = plainSummary({
+          diagnoses: (rx.diagnoses ?? []).map((d) => d.display),
+          items: rx.items,
+          investigations: rx.investigations,
+          followUpDate: rx.followUpDate,
+        });
+        // In the app only: the push and lock screen carry the neutral line.
+        await this.notifications.create(rx.patientId.toString(), {
+          trigger: 'visit_summary',
+          category: 'documents',
+          title: 'Your visit in 3 points',
+          message: points.map((p) => `• ${p}`).join('\n'),
+          lockScreenText: 'Your doctor sent you something',
+          ...(rx.vaultRecordId
+            ? {
+                actionLabel: 'Open prescription',
+                actionRoute: '/record/[id]',
+                actionParams: { id: rx.vaultRecordId.toString() },
+              }
+            : { actionLabel: 'Open records', actionRoute: '/records' }),
+        });
+        return "Plain-English summary sent to the patient's app";
       });
     if (dto.certificate)
       await attempt(async () => {

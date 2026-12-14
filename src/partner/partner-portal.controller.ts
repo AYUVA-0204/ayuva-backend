@@ -1,5 +1,10 @@
 import { PartnerAfterRxService } from './clinical/partner-after-rx.service';
-import { AfterRxDto, CertificateDto } from './clinical/dto/after-rx.dto';
+import {
+  AfterRxDto,
+  CertificateDto,
+  PlainSummaryDto,
+} from './clinical/dto/after-rx.dto';
+import { plainSummary } from './clinical/plain-summary';
 import { InsuranceService } from '../core/insurance/insurance.service';
 import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
 import {
@@ -723,6 +728,24 @@ export class PartnerClinicalController {
     @Body() dto: UpdatePrescriptionDto,
   ) {
     return this.rx.update(a, id, dto);
+  }
+
+  @Post('prescriptions/plain-summary')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({
+    summary:
+      "Preview the three plain-English points the patient's app gets when this prescription is signed",
+  })
+  plainSummary(@Body() dto: PlainSummaryDto) {
+    return {
+      points: plainSummary({
+        diagnoses: dto.diagnoses,
+        items: dto.items,
+        investigations: dto.investigations ?? [],
+        followUpDate: dto.followUpDate ?? null,
+      }),
+    };
   }
 
   @Post('prescriptions/:id/after')

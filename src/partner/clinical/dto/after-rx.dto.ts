@@ -67,11 +67,57 @@ export class AfterRxDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() tests?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() followUp?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      "Send the visit in three plain-English points to the patient's app (rule-based, no AI)",
+  })
+  @IsOptional()
+  @IsBoolean()
+  summary?: boolean;
+
   @ApiPropertyOptional({ type: CertificateDto })
   @IsOptional()
   @ValidateNested()
   @Type(() => CertificateDto)
   certificate?: CertificateDto;
+}
+
+export class PlainSummaryItemDto {
+  @IsString() @MaxLength(200) medicine: string;
+  @IsOptional() @IsString() @MaxLength(100) strength?: string;
+  @IsOptional() @IsString() @MaxLength(100) frequency?: string;
+  @IsOptional() @IsString() @MaxLength(100) duration?: string;
+  @IsOptional() @IsString() @MaxLength(500) instructions?: string;
+}
+
+/** The unsigned prescription on screen, for the preview of the patient's three points. */
+export class PlainSummaryDto {
+  @ApiProperty({ type: [String], description: 'Diagnosis names as shown' })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  diagnoses: string[];
+
+  @ApiProperty({ type: [PlainSummaryItemDto] })
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => PlainSummaryItemDto)
+  items: PlainSummaryItemDto[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(200, { each: true })
+  investigations?: string[];
+
+  @ApiPropertyOptional({ example: '2026-12-21' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  followUpDate?: string;
 }
 
 export class StockLineDto {
