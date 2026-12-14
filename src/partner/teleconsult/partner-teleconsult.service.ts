@@ -130,6 +130,13 @@ export class PartnerTeleconsultService {
       });
       if (!ok)
         throw new NotFoundException('Appointment not found for this patient');
+      // Opening a video room makes it a video consultation on the appointments list.
+      await this.appointmentModel
+        .updateOne(
+          { _id: dto.appointmentId, providerId: actor.provider._id },
+          { $set: { consultMode: 'video' } },
+        )
+        .exec();
     }
     const now = new Date();
     // Re-opening the same consultation keeps the room (and the link already sent).

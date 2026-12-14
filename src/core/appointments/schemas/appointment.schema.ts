@@ -104,6 +104,10 @@ export class Appointment {
   @Prop()
   walkIn?: boolean;
 
+  // A video consultation: booked as one at the desk, or the doctor opened a video room for it.
+  @Prop({ type: String, enum: ['in_person', 'video'] })
+  consultMode?: 'in_person' | 'video';
+
   // What the visit costs, fixed when it was booked at the desk.
   @Prop({ min: 0 })
   fee?: number;

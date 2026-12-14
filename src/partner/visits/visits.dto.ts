@@ -82,6 +82,15 @@ export class DeskBookDto {
   @IsIn(['new', 'follow_up'])
   visitType: 'new' | 'follow_up';
 
+  @ApiPropertyOptional({
+    enum: ['in_person', 'video'],
+    description:
+      'Video needs a date and time and the organisation to offer video consultations',
+  })
+  @IsOptional()
+  @IsIn(['in_person', 'video'])
+  consultMode?: 'in_person' | 'video';
+
   @ApiPropertyOptional({ type: VisitPaymentDto })
   @IsOptional()
   @ValidateNested()

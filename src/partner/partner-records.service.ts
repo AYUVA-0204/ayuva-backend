@@ -211,6 +211,7 @@ export class PartnerRecordsService {
         arrivedAt: a.arrivedAt?.toISOString() ?? null,
         visitType: a.visitType ?? null,
         walkIn: !!a.walkIn,
+        consultMode: a.consultMode ?? 'in_person',
         fee: a.fee ?? null,
         tokenNo: a.tokenNo ?? null,
         vitalsAt: a.vitalsAt?.toISOString() ?? null,

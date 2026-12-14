@@ -99,6 +99,11 @@ export class PartnerVisitsService {
       : null;
     return {
       fee: actor.provider.consultationFee ?? 0,
+      // Whether the desk may book a video consultation, and what it costs.
+      video: {
+        enabled: !!actor.provider.videoConsultEnabled,
+        fee: actor.provider.videoConsultFee ?? null,
+      },
       doctors: doctors.map((m) => ({
         id: m.id as string,
         name: m.fullName,
@@ -170,6 +175,15 @@ export class PartnerVisitsService {
     const member = await this.doctor(actor, dto.memberId);
     const now = new Date();
     const walkIn = !dto.date || !dto.time;
+    const video = dto.consultMode === 'video';
+    if (video && walkIn)
+      throw new BadRequestException(
+        'A video consultation needs a date and time: walk-ins are seen in person',
+      );
+    if (video && !actor.provider.videoConsultEnabled)
+      throw new BadRequestException(
+        'Turn on video consultations in Settings before booking one',
+      );
     if (walkIn) {
       const here = (await this.onDay(actor, slotNow(now).date)).find(
         ({ a }) =>
@@ -213,7 +227,13 @@ export class PartnerVisitsService {
         department: dto.department || member?.department || undefined,
         visitType: dto.visitType,
         walkIn,
-        fee: dto.visitType === 'follow_up' ? 0 : this.feeOf(actor, member),
+        consultMode: video ? 'video' : 'in_person',
+        fee:
+          dto.visitType === 'follow_up'
+            ? 0
+            : video
+              ? (actor.provider.videoConsultFee ?? this.feeOf(actor, member))
+              : this.feeOf(actor, member),
       });
     } catch (err) {
       await this.slotModel
