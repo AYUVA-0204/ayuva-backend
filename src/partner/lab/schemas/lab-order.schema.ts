@@ -270,6 +270,9 @@ export class PartnerLabOrder {
   @Prop()
   deliveredAt?: Date;
 
+  /** How many times a new sample was asked for (Schedule Re-Collection). */
+  @Prop({ default: 0 }) recollections?: number;
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'MedicalRecord' })
   vaultRecordId?: Types.ObjectId;
 

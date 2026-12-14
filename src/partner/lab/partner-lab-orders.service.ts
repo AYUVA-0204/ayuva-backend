@@ -90,6 +90,7 @@ import { PartnerLabInventoryService } from './partner-lab-inventory.service';
 import { PartnerColdChainService } from './partner-cold-chain.service';
 import {
   AdvanceLabOrderDto,
+  RecollectDto,
   CreateLabOrderDto,
   CriticalCalloutDto,
   LabOrdersQueryDto,
@@ -493,6 +494,70 @@ export class PartnerLabOrdersService {
     await order.save();
     await this.record(actor, order, { change: target });
     return this.toResponse(order);
+  }
+
+  /**
+   * One click from the Order Pipeline when a sample can't be used: the order
+   * goes back to "Ordered" for a new sample (results already typed stay as a
+   * draft), with the reason in its history and, if asked, a note in the
+   * patient's app that names no test.
+   */
+  async recollect(actor: PartnerActor, id: string, dto: RecollectDto) {
+    const order = await this.load(actor, id);
+    if (!OPEN.includes(order.status))
+      throw new BadRequestException('This order is closed');
+    const when = dto.scheduledAt ? new Date(dto.scheduledAt) : undefined;
+    if (when && when.getTime() < Date.now() - 60 * 60_000)
+      throw new BadRequestException('Choose a time that has not passed');
+    const reason = dto.reason.trim();
+    const now = new Date();
+    const current = this.plainCollection(order);
+    delete current.collectedAt;
+    order.sampleCollection = {
+      ...current,
+      ...(dto.collectionType && { type: dto.collectionType }),
+      scheduledAt: when,
+      // A home visit starts again from "assigned".
+      ...(current.visitStatus && {
+        visitStatus: undefined,
+        routeSeq: undefined,
+      }),
+    };
+    order.markModified('sampleCollection');
+    order.recollections = (order.recollections ?? 0) + 1;
+    order.status = LabOrderStatus.ORDERED;
+    order.statusHistory.push({
+      at: now,
+      status: LabOrderStatus.ORDERED,
+      byName: actor.member.fullName,
+      note: `Re-collection scheduled${when ? ` for ${when.toISOString()}` : ''}: ${reason}`,
+    });
+    await order.save();
+    let patientTold = false;
+    if (dto.notifyPatient)
+      patientTold = await this.notifications
+        .create(order.patientId.toString(), {
+          trigger: 'sample_recollection',
+          category: 'appointments',
+          title: 'A new sample is needed',
+          message: `${actor.provider.name} needs to take a new sample for your test${
+            when
+              ? ` on ${when.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}`
+              : '. They will contact you with a time'
+          }${order.sampleCollection.type === 'home' ? ' (home collection)' : ''}.`,
+          lockScreenText: 'Your lab sent you an update',
+          actionLabel: 'View',
+          actionRoute: '/tests',
+        })
+        .then(() => true)
+        .catch(() => false);
+    await this.record(actor, order, {
+      change: 'recollection',
+      reason,
+      ...(when && { scheduledAt: when.toISOString() }),
+    });
+    this.live.publish(actor.provider._id, 'lab');
+    return { ...this.toResponse(order), patientTold };
   }
 
   /**
@@ -1518,6 +1583,7 @@ export class PartnerLabOrdersService {
       dueAt: o.dueAt?.toISOString() ?? null,
       overdue: !!o.dueAt && OPEN.includes(o.status) && o.dueAt.getTime() < now,
       deliveredAt: o.deliveredAt?.toISOString() ?? null,
+      recollections: o.recollections ?? 0,
       vaultRecordId: o.vaultRecordId?.toString() ?? null,
       imaging: o.imaging.map((f) => imagingItem(f)),
       pacsUrl: o.pacsUrl ?? null,

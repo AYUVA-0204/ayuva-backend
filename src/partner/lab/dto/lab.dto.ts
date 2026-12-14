@@ -444,6 +444,33 @@ export class UpdateLabOrderDto {
   paymentMethod?: string;
 }
 
+/** A new sample is needed (clotted, haemolysed, too little, mislabelled…). */
+export class RecollectDto {
+  @ApiProperty({ example: 'Haemolysed sample' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(200)
+  reason: string;
+
+  @ApiPropertyOptional({ description: 'When the new sample will be taken' })
+  @IsOptional()
+  @IsISO8601()
+  scheduledAt?: string;
+
+  @ApiPropertyOptional({ enum: ['lab', 'home'] })
+  @IsOptional()
+  @IsIn(['lab', 'home'])
+  collectionType?: 'lab' | 'home';
+
+  @ApiPropertyOptional({
+    description:
+      'Tell the patient in their app (no test names on the lock screen)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyPatient?: boolean;
+}
+
 export class AdvanceLabOrderDto {
   @ApiProperty({
     enum: ['sample_collected', 'processing', 'report_ready', 'cancelled'],

@@ -116,6 +116,7 @@ import { LabOrderStatus } from './lab/schemas/lab-order.schema';
 import {
   AdjustStockDto,
   AdvanceLabOrderDto,
+  RecollectDto,
   CatalogQueryDto,
   CreateCatalogItemDto,
   CreateInventoryItemDto,
@@ -1238,6 +1239,21 @@ export class PartnerLabController {
     @Body() dto: AdvanceLabOrderDto,
   ) {
     return this.orders.advance(a, id, dto);
+  }
+
+  @Post('orders/:id/recollect')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({
+    summary:
+      'Schedule Re-Collection: back to Ordered for a new sample, with the reason and an optional time',
+  })
+  recollect(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RecollectDto,
+  ) {
+    return this.orders.recollect(a, id, dto);
   }
 
   @Post('orders/:id/samples/scan')
