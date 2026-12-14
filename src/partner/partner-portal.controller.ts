@@ -1286,6 +1286,16 @@ export class PartnerLabController {
     return this.results.get(a, id);
   }
 
+  @Get('orders/:id/previous-values')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({
+    summary:
+      "The patient's last released value per parameter at this lab, for the Report Builder's delta column",
+  })
+  previousValues(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.results.previousValues(a, id);
+  }
+
   @Put('orders/:id/result')
   @RequirePerm(Perm.LAB_REPORTS_DRAFT)
   saveResult(

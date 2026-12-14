@@ -160,6 +160,43 @@ export class PartnerLabResultsService {
     return this.resultModel.findOne({ orderId: order._id }).exec();
   }
 
+  /**
+   * The patient's last released value for each parameter at this lab, shown
+   * beside the input in the Report Builder (keyed by lower-case parameter name).
+   */
+  async previousValues(actor: PartnerActor, orderId: string) {
+    const order = await this.orders.load(actor, orderId);
+    const earlier = await this.resultModel
+      .find({
+        providerId: order.providerId,
+        patientId: order.patientId,
+        orderId: { $ne: order._id },
+        status: 'released',
+      })
+      .select('tests releasedAt')
+      .sort({ releasedAt: -1 })
+      .limit(20)
+      .lean()
+      .exec();
+    const out: Record<
+      string,
+      { value: string; unit: string | null; flag: string; at: string }
+    > = {};
+    for (const r of earlier)
+      for (const t of r.tests)
+        for (const v of t.values) {
+          const key = v.name.trim().toLowerCase();
+          if (!v.value?.trim() || out[key]) continue;
+          out[key] = {
+            value: v.value.trim(),
+            unit: v.unit ?? null,
+            flag: v.flag ?? 'none',
+            at: (r.releasedAt ?? new Date(0)).toISOString(),
+          };
+        }
+    return out;
+  }
+
   /** The order's open draft, started from its tests when there isn't one. */
   async draftFor(actor: PartnerActor, order: LabOrderDocument) {
     this.assertOpen(order);
