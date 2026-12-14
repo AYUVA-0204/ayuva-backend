@@ -5,9 +5,20 @@ import {
   HttpCode,
   Param,
   Post,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -20,8 +31,11 @@ import {
 } from '../rbac/partner-perm.guard';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
-import { StartTeleconsultDto } from './dto/teleconsult.dto';
-import { PartnerTeleconsultService } from './partner-teleconsult.service';
+import { CallUploadDto, StartTeleconsultDto } from './dto/teleconsult.dto';
+import {
+  MAX_CALL_UPLOAD_BYTES,
+  PartnerTeleconsultService,
+} from './partner-teleconsult.service';
 
 /** Video consultations from Clinical Notes & E-Rx (prescribers). */
 @ApiTags('Partner - Teleconsult')
@@ -62,6 +76,23 @@ export class PartnerTeleconsultController {
   end(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
     return this.calls.end(a, id);
   }
+
+  @Get(':id/uploads/:uploadId')
+  @ApiOperation({
+    summary: 'A photo or file the patient sent during this call',
+  })
+  async upload(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('uploadId') uploadId: string,
+    @Res() res: Response,
+  ) {
+    const f = await this.calls.uploadFile(a, id, uploadId);
+    res.setHeader('Content-Type', f.mimeType);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(f.buffer);
+  }
 }
 
 /** The patient's join page: the link itself is the credential, so it is rate limited. */
@@ -74,5 +105,25 @@ export class PublicTeleconsultController {
   @Get(':token')
   info(@Param('token') token: string) {
     return this.calls.publicInfo(token);
+  }
+
+  @Post('uploads')
+  @HttpCode(200)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      'Send the doctor a photo or PDF they asked for during the call (JPEG, PNG, WebP or PDF, up to 10 MB)',
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_CALL_UPLOAD_BYTES, files: 1 },
+    }),
+  )
+  sendUpload(
+    @Body() dto: CallUploadDto,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.calls.receiveUpload(dto.token, file);
   }
 }

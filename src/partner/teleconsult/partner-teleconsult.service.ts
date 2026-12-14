@@ -4,6 +4,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
+import { StorageService } from '../../storage/storage.service';
+import { sniffMime } from '../vault/partner-vault.service';
 import { JwtService } from '@nestjs/jwt';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -46,6 +49,16 @@ export interface JoinClaims {
   role: TeleconsultRole;
   name: string;
 }
+
+/** What a patient may send during a call, by type read from the file's first bytes. */
+const CALL_UPLOAD_TYPES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'application/pdf': 'pdf',
+};
+export const MAX_CALL_UPLOADS = 20;
+export const MAX_CALL_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 /** STUN for every call; a TURN relay when configured (needed behind strict mobile networks). */
 export function iceServers(): {
@@ -108,7 +121,82 @@ export class PartnerTeleconsultService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly audit: AuditLogService,
+    private readonly storage: StorageService,
   ) {}
+
+  /**
+   * The patient (or family member) sends the photo or file the doctor asked for
+   * during the call. The join token is the credential, so only a live call takes it.
+   */
+  async receiveUpload(token: string, file?: Express.Multer.File) {
+    const claims = await this.admit(token);
+    if (!claims || claims.role === 'doctor')
+      throw new NotFoundException('This call has ended');
+    if (!file?.buffer?.length)
+      throw new BadRequestException('Choose a photo or file');
+    const mime = sniffMime(file.buffer, '');
+    const ext = mime ? CALL_UPLOAD_TYPES[mime] : undefined;
+    if (!mime || !ext)
+      throw new BadRequestException(
+        'Send a photo (JPEG, PNG or WebP) or a PDF',
+      );
+    const call = await this.callModel
+      .findById(claims.callId)
+      .select('patientId uploads')
+      .exec();
+    if (!call) throw new NotFoundException('This call has ended');
+    if (call.uploads.length >= MAX_CALL_UPLOADS)
+      throw new BadRequestException(
+        `This call already has ${MAX_CALL_UPLOADS} photos and files`,
+      );
+    const id = randomBytes(8).toString('hex');
+    const fileRef = await this.storage.upload(
+      file.buffer,
+      `call-${id}.${ext}`,
+      call.patientId.toString(),
+    );
+    const added = await this.callModel
+      .updateOne(
+        {
+          _id: call._id,
+          [`uploads.${MAX_CALL_UPLOADS - 1}`]: { $exists: false },
+        },
+        {
+          $push: {
+            uploads: {
+              id,
+              fileRef,
+              mimeType: mime,
+              size: file.buffer.length,
+              byRole: claims.role,
+              at: new Date(),
+            },
+          },
+        },
+      )
+      .exec();
+    if (!added.modifiedCount)
+      throw new BadRequestException(
+        `This call already has ${MAX_CALL_UPLOADS} photos and files`,
+      );
+    return { id, kind: mime === 'application/pdf' ? 'file' : 'photo' };
+  }
+
+  /** The doctor opens a photo or file sent during their call. */
+  async uploadFile(actor: PartnerActor, callId: string, uploadId: string) {
+    const call = await this.own(actor, callId);
+    const u = call.uploads.find((x) => x.id === uploadId);
+    if (!u) throw new NotFoundException('File not found');
+    await this.record(
+      actor,
+      call,
+      'Opened a photo or file sent during the call',
+    );
+    return {
+      buffer: await this.storage.read(u.fileRef),
+      mimeType: u.mimeType,
+    };
+  }
 
   /** The socket gateway listens so "end" reaches both browsers. */
   onEnd(fn: (callId: string) => void): () => void {
@@ -445,6 +533,14 @@ export class PartnerTeleconsultService {
       patientJoinedAt: c.patientJoinedAt?.toISOString() ?? null,
       endedAt: c.endedAt?.toISOString() ?? null,
       expiresAt: c.expiresAt.toISOString(),
+      uploads: (c.uploads ?? []).map((u) => ({
+        id: u.id,
+        kind: u.mimeType === 'application/pdf' ? 'file' : 'photo',
+        mimeType: u.mimeType,
+        size: u.size,
+        byRole: u.byRole,
+        at: u.at.toISOString(),
+      })),
     };
   }
 

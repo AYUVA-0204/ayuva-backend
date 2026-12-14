@@ -94,7 +94,13 @@ export class TeleconsultGateway implements OnModuleInit, OnModuleDestroy {
   }
 
   private async onMessage(seat: Seat, data: RawData): Promise<void> {
-    let msg: { t?: unknown; token?: unknown; to?: unknown; data?: unknown };
+    let msg: {
+      t?: unknown;
+      token?: unknown;
+      to?: unknown;
+      data?: unknown;
+      note?: unknown;
+    };
     try {
       msg = JSON.parse(rawText(data)) as typeof msg;
     } catch {
@@ -133,6 +139,19 @@ export class TeleconsultGateway implements OnModuleInit, OnModuleDestroy {
             });
         }
       }
+    } else if (msg.t === 'upload.request' && claims.role === 'doctor') {
+      // The doctor asks for a photo or file; the patient's page shows the note.
+      const note =
+        typeof msg.note === 'string' ? msg.note.trim().slice(0, 200) : '';
+      for (const role of ['patient', 'family'] as const) {
+        const other = room[role];
+        if (other) this.send(other, { t: 'upload.request', note });
+      }
+    } else if (msg.t === 'upload.done' && claims.role !== 'doctor') {
+      // The file itself went over HTTPS; this only tells the doctor to look.
+      const doctor = room.doctor;
+      if (doctor)
+        this.send(doctor, { t: 'upload.received', from: claims.role });
     } else if (msg.t === 'end' && claims.role === 'doctor') {
       await this.calls.markEnded(claims.callId);
     }

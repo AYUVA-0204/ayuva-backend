@@ -13,6 +13,18 @@ export enum TeleconsultStatus {
  * relays the connection setup and never records. The patient's consent is
  * recorded before the room opens (Telemedicine Practice Guidelines 2020).
  */
+/** A photo or file the patient (or family member) sent during the call, when the doctor asked. */
+@Schema({ _id: false })
+export class CallUpload {
+  @Prop({ required: true }) id: string;
+  @Prop({ required: true }) fileRef: string;
+  @Prop({ required: true }) mimeType: string;
+  @Prop({ required: true }) size: number;
+  @Prop({ required: true }) byRole: string;
+  @Prop({ required: true }) at: Date;
+}
+export const CallUploadSchema = SchemaFactory.createForClass(CallUpload);
+
 @Schema({ timestamps: true, collection: 'partner_teleconsults' })
 export class Teleconsult {
   @Prop({
@@ -57,6 +69,9 @@ export class Teleconsult {
 
   // The join links stop working after this.
   @Prop({ required: true }) expiresAt: Date;
+
+  @Prop({ type: [CallUploadSchema], default: [] })
+  uploads: CallUpload[];
 
   createdAt?: Date;
   updatedAt?: Date;
