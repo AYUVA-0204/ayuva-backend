@@ -138,7 +138,7 @@ export class PartnerOrderSetsService {
 
   private view(r: OrderSetDocument) {
     return {
-      id: r.id as string,
+      id: r.id,
       name: r.name,
       diagnoses: r.diagnoses.map((d) => ({
         icd11: d.icd11,
