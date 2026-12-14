@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { FounderDoc, FounderDocDocument } from './schemas/founder-doc.schema';
@@ -23,8 +23,29 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** The sample entries an empty vault used to be filled with, matched exactly. */
+const SAMPLE_DOCS: [string, string][] = [
+  ['Ayuva Series-A Pitch Deck & Growth Thesis.pdf', '/vault/docs/Ayuva_Series_A_Deck.pdf'],
+  ['Board Resolutions & FY26 Budget Approval.pdf', '/vault/docs/Board_Resolutions_FY26.pdf'],
+  ['Master Hospital Network Master Services Agreement (MSA).pdf', '/vault/docs/Hospital_Network_MSA.pdf'],
+  ['Ayuva AI 5-Year Clinical Evaluation & Governance Strategy.pdf', '/vault/docs/AI_Clinical_Strategy_2026_2031.pdf'],
+];
+const SAMPLE_MILESTONES: [string, string][] = [
+  ['Enterprise Hospital EMR Bi-Directional Synchronization', 'Engineering & Integration Ops'],
+  ['ISO-27001 & ABDM Milestone 3 Production Audit', 'Security & Compliance'],
+  ['Expansion into Mumbai & Delhi Diagnostic Hubs', 'Network Growth Team'],
+  ['Multi-Language Voice Assisted Symptom Navigation', 'AI Research Group'],
+];
+const SAMPLE_RISKS: [string, string][] = [
+  ['Clinical Boundary Policy Compliance & Safe AI Output', 'Dr. Sarah Jenkins (Chief Medical Officer)'],
+  ['Health Data Residency & ABDM Regulatory Updates', 'Compliance Lead'],
+  ['External LIMS / EMR API Latency Spikes during Peak Hours', 'Infrastructure Lead'],
+];
+
 @Injectable()
-export class AdminFounderService {
+export class AdminFounderService implements OnModuleInit {
+  private readonly logger = new Logger(AdminFounderService.name);
+
   constructor(
     @InjectModel(FounderDoc.name)
     private readonly docModel: Model<FounderDocDocument>,
@@ -39,6 +60,30 @@ export class AdminFounderService {
     @InjectModel(Subscription.name)
     private readonly subscriptionModel: Model<SubscriptionDocument>,
   ) {}
+
+  /**
+   * Removes the sample vault documents, roadmap milestones and risks that
+   * earlier versions inserted, matched exactly. Runs in the background at
+   * start-up and never holds it up.
+   */
+  onModuleInit() {
+    void Promise.all([
+      this.docModel
+        .deleteMany({ $or: SAMPLE_DOCS.map(([title, fileUrl]) => ({ title, fileUrl })) })
+        .exec(),
+      this.milestoneModel
+        .deleteMany({ $or: SAMPLE_MILESTONES.map(([title, owner]) => ({ title, owner })) })
+        .exec(),
+      this.riskModel
+        .deleteMany({ $or: SAMPLE_RISKS.map(([title, owner]) => ({ title, owner })) })
+        .exec(),
+    ])
+      .then((results) => {
+        const n = results.reduce((sum, r) => sum + r.deletedCount, 0);
+        if (n) this.logger.log(`Removed ${n} sample Founder Vault entr${n === 1 ? 'y' : 'ies'}`);
+      })
+      .catch((err: Error) => this.logger.warn(`Founder Vault sample clean-up skipped: ${err.message}`));
+  }
 
   /**
    * Figures AYUVA can work out from its own data. Company finances (capital

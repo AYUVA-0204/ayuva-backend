@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { AdminIssue, AdminIssueDocument, IssueSeverity, IssueStatus } from './schemas/admin-issue.schema';
@@ -7,13 +7,44 @@ import { QueryIssuesDto, ResolveIssueDto, UpdateIssueDto, AddTimelineEventDto } 
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 
+/** The sample issues an empty issue list used to be filled with (title, affected-entity id). */
+const SAMPLE_ISSUES: [string, string][] = [
+  ['EMR Slot Mismatch after provider reschedule', 'HOSP-APOLLO-01'],
+  ['Lab Report delivery webhook timeout (>10s)', 'LAB-LAL-IND'],
+  ['AI dosage clarification safety guard review', 'INT-9021'],
+  ['Patient consent revoked for secondary consultation', 'USR-RAHUL-01'],
+  ['Duplicate payment webhook received from Razorpay', 'TXN-99120'],
+];
+
 @Injectable()
-export class AdminOperationsService {
+export class AdminOperationsService implements OnModuleInit {
+  private readonly logger = new Logger(AdminOperationsService.name);
+
   constructor(
     @InjectModel(AdminIssue.name)
     private readonly issueModel: Model<AdminIssueDocument>,
     private readonly auditLogService: AuditLogService,
   ) {}
+
+  /**
+   * Removes the sample issues that earlier versions inserted, matched exactly
+   * by title and made-up entity id, so they leave the Priority Action Queue.
+   * Runs in the background at start-up and never holds it up.
+   */
+  onModuleInit() {
+    void this.issueModel
+      .deleteMany({
+        $or: SAMPLE_ISSUES.map(([title, identifier]) => ({
+          title,
+          'affectedEntity.identifier': identifier,
+        })),
+      })
+      .exec()
+      .then(({ deletedCount }) => {
+        if (deletedCount) this.logger.log(`Removed ${deletedCount} sample issue(s)`);
+      })
+      .catch((err: Error) => this.logger.warn(`Sample issue clean-up skipped: ${err.message}`));
+  }
 
   // Lists only issues people raised. (It used to insert five sample issues,
   // such as Apollo Spectra and Dr. Lal PathLabs, into an empty collection; they
