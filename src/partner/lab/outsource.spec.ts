@@ -58,14 +58,14 @@ describe('outsourced tests', () => {
       labName: ' Metropolis ',
       reference: 'MX-77',
     });
-    expect(s.order.items[0]!.outsourced).toMatchObject({
+    expect(s.order.items[0].outsourced).toMatchObject({
       labName: 'Metropolis',
       reference: 'MX-77',
     });
     await s.service.attachReport(s.actor, 'o1', s.testId, {
       buffer: pdf,
     } as Express.Multer.File);
-    expect(s.order.items[0]!.outsourced).toMatchObject({
+    expect(s.order.items[0].outsourced).toMatchObject({
       fileRef: 'records/p/x.pdf',
       fileMime: 'application/pdf',
     });
