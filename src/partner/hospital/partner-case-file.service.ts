@@ -1,4 +1,4 @@
-import { slotNow } from './clock';
+import { dayKey, slotNow, wallClock } from './clock';
 import { doseTimes } from '../clinical/dose-times';
 import {
   BadRequestException,
@@ -396,12 +396,15 @@ export class PartnerCaseFileService {
         });
       }
     }
+    // Dose times are the hospital's wall clock (SLOT_TIMEZONE), not the server's UTC.
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const nowHHmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const today = dayKey(now);
+    const nowMinutes = wallClock(now).minutes;
+    const minutesOf = (hhmm: string) =>
+      Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
     const todayUsesByMed = new Map<string, MedicineUseDocument[]>();
     for (const u of uses) {
-      if (u.at.toISOString().slice(0, 10) !== todayStr) continue;
+      if (dayKey(u.at) !== today) continue;
       const k = u.name.trim().toLowerCase();
       todayUsesByMed.set(k, [...(todayUsesByMed.get(k) ?? []), u]);
     }
@@ -427,13 +430,10 @@ export class PartnerCaseFileService {
       );
       slots.forEach((time, idx) => {
         const log = dayLogs[idx];
+        // Two hours past its time with nothing recorded counts as missed.
         const status: 'due' | 'given' | 'missed' | 'held' | 'refused' = log
           ? log.outcome
-          : time < nowHHmm &&
-              Number(nowHHmm.slice(0, 2)) * 60 +
-                Number(nowHHmm.slice(3, 5)) -
-                (Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))) >
-                120
+          : nowMinutes - minutesOf(time) > 120
             ? 'missed'
             : 'due';
         entries.push({
