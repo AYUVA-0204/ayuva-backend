@@ -44,6 +44,12 @@ import { AdminIssue, IssueDomain, IssueSeverity, IssueStatus } from '../operatio
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditLog, AuditLogDocument } from '../../audit-log/schemas/audit-log.schema';
 import { QueryIssuesDto } from '../operations/dto/operations.dto';
+import {
+  Transaction,
+  TransactionDocument,
+  TransactionStatus,
+} from '../../core/payments/schemas/transaction.schema';
+import { IST_TIME_ZONE, istPeriodStarts, istStartOfMonth } from '../../common/utils/ist-calendar';
 
 const TREND_WINDOW_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -74,6 +80,8 @@ export class AdminAnalyticsService {
     private readonly healthCheckService: HealthCheckService,
     private readonly operationsService: AdminOperationsService,
     private readonly auditLogService: AuditLogService,
+    @InjectModel(Transaction.name)
+    private readonly transactionModel: Model<TransactionDocument>,
   ) {}
 
   async getOverview(): Promise<AdminAnalyticsOverviewResponseDto> {
@@ -213,24 +221,28 @@ export class AdminAnalyticsService {
   async getAiInteractionsOverTime(
     period: AiInteractionsPeriod = 'weekly',
   ): Promise<AiInteractionsOverTimePointDto[]> {
-    const periodMs = (period === 'daily' ? 1 : 7) * DAY_MS;
-    const now = new Date();
+    // Bars are calendar days or weeks (from Monday) in India time, ending with
+    // the current one, and the database groups on the same calendar, so every
+    // interaction lands in its bar. (Rolling windows from "now" never matched
+    // the database's midnight buckets, so every bar read zero.)
+    const periods = istPeriodStarts(new Date(), period, AI_INTERACTIONS_PERIOD_COUNT);
 
-    const periodStarts: Date[] = [];
-    for (let i = AI_INTERACTIONS_PERIOD_COUNT - 1; i >= 0; i--) {
-      periodStarts.push(new Date(now.getTime() - (i + 1) * periodMs));
-    }
-    const earliestStart = periodStarts[0];
-
-    const rows = await this.aiInteractionLogModel.aggregate([
-      { $match: { createdAt: { $gte: earliestStart } } },
+    const rows = await this.aiInteractionLogModel.aggregate<{ _id: string; count: number }>([
+      { $match: { createdAt: { $gte: periods[0].start } } },
       {
         $group: {
           _id: {
-            $dateTrunc: {
-              date: '$createdAt',
-              unit: period === 'daily' ? 'day' : 'week',
-              startOfWeek: 'monday',
+            $dateToString: {
+              format: '%Y-%m-%d',
+              timezone: IST_TIME_ZONE,
+              date: {
+                $dateTrunc: {
+                  date: '$createdAt',
+                  unit: period === 'daily' ? 'day' : 'week',
+                  startOfWeek: 'monday',
+                  timezone: IST_TIME_ZONE,
+                },
+              },
             },
           },
           count: { $sum: 1 },
@@ -238,16 +250,10 @@ export class AdminAnalyticsService {
       },
     ]);
 
-    const countByPeriodStart = new Map<string, number>(
-      rows.map((r: { _id: Date; count: number }) => [
-        new Date(r._id).toISOString(),
-        r.count,
-      ]),
-    );
-
-    return periodStarts.map((start) => ({
-      periodStart: start.toISOString(),
-      count: countByPeriodStart.get(start.toISOString()) ?? 0,
+    const countByPeriod = new Map(rows.map((r) => [r._id, r.count]));
+    return periods.map((p) => ({
+      periodStart: p.start.toISOString(),
+      count: countByPeriod.get(p.key) ?? 0,
     }));
   }
 
@@ -289,18 +295,22 @@ export class AdminAnalyticsService {
       ecosystemHealth,
       priorityQueue,
       recentActivity,
+      revenue,
     ] = await Promise.all([
       this.userModel.countDocuments({ role: UserRole.PATIENT }),
       this.appointmentModel.countDocuments(),
       this.appointmentModel.countDocuments({ status: AppointmentStatus.CONFIRMED }),
       this.appointmentModel.countDocuments({ status: AppointmentStatus.COMPLETED }),
       this.providerModel.countDocuments(),
-      this.aiInteractionLogModel.countDocuments(),
+      this.aiInteractionLogModel.countDocuments({
+        createdAt: { $gte: new Date(Date.now() - DAY_MS) },
+      }),
       this.providerModel.countDocuments({ type: ProviderCategory.HOSPITAL }),
       this.providerModel.countDocuments({ type: ProviderCategory.DIAGNOSTIC }),
       this.healthCheckService.runAll(),
       this.getPriorityQueue(),
       this.getRecentActivity(),
+      this.getRevenueThisMonth(),
     ]);
 
     return {
@@ -313,14 +323,55 @@ export class AdminAnalyticsService {
         activeHospitals: totalHospitals,
         activeLabs: totalLabs,
         aiInteractions24h: aiLogsCount,
-        bookingConfirmationRate: totalAppointments > 0 
-          ? Math.round((completedAppointments / totalAppointments) * 1000) / 10 
-          : 96.8,
+        // No appointments yet: no rate, rather than a made-up one.
+        bookingConfirmationRate:
+          totalAppointments > 0
+            ? Math.round((completedAppointments / totalAppointments) * 1000) / 10
+            : null,
         unresolvedIssuesCount: priorityQueue.filter(i => i.status !== IssueStatus.RESOLVED && i.status !== IssueStatus.CLOSED).length,
         pendingReviewFlags: priorityQueue.filter(i => i.status === IssueStatus.OPEN || i.status === IssueStatus.TRIAGED).length,
+        revenueThisMonth: revenue,
       },
       priorityQueue,
       recentActivity,
+    };
+  }
+
+  /**
+   * Rupees collected this calendar month (India time) through the payments
+   * module: successful payments, less anything refunded.
+   */
+  private async getRevenueThisMonth(): Promise<{
+    amount: number;
+    payments: number;
+    currency: 'INR';
+  }> {
+    const since = istStartOfMonth(new Date());
+    const [row] = await this.transactionModel.aggregate<{ amount: number; payments: number }>([
+      {
+        $match: {
+          status: { $in: [TransactionStatus.SUCCESSFUL, TransactionStatus.PARTIALLY_REFUNDED] },
+          currency: { $regex: /^inr$/i },
+          $or: [
+            { paidAt: { $gte: since } },
+            { paidAt: null, createdAt: { $gte: since } },
+          ],
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          amount: {
+            $sum: { $subtract: ['$amount', { $ifNull: ['$refundAmount', 0] }] },
+          },
+          payments: { $sum: 1 },
+        },
+      },
+    ]);
+    return {
+      amount: Math.round((row?.amount ?? 0) * 100) / 100,
+      payments: row?.payments ?? 0,
+      currency: 'INR',
     };
   }
 

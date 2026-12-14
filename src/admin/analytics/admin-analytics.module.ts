@@ -38,6 +38,10 @@ import {
 } from '../../audit-log/schemas/audit-log.schema';
 import { Lab, LabSchema } from '../../core/labs/schemas/lab.schema';
 import {
+  Transaction,
+  TransactionSchema,
+} from '../../core/payments/schemas/transaction.schema';
+import {
   Hospital,
   HospitalSchema,
 } from '../../core/hospitals/schemas/hospital.schema';
@@ -62,6 +66,7 @@ import { HealthCheckService } from './health-checks/health-check.service';
       { name: AuditLog.name, schema: AuditLogSchema },
       { name: Lab.name, schema: LabSchema },
       { name: Hospital.name, schema: HospitalSchema },
+      { name: Transaction.name, schema: TransactionSchema },
     ]),
   ],
   controllers: [AdminAnalyticsController],

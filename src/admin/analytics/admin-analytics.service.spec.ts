@@ -13,6 +13,7 @@ function buildService() {
   const healthCheckService = { checkAll: jest.fn() };
   const operationsService = { list: jest.fn() };
   const auditLogService = { record: jest.fn() };
+  const transactionModel = { aggregate: jest.fn() };
 
   const service = new AdminAnalyticsService(
     userModel as any,
@@ -27,6 +28,7 @@ function buildService() {
     healthCheckService as any,
     operationsService as any,
     auditLogService as any,
+    transactionModel as any,
   );
   return {
     service,
@@ -167,6 +169,42 @@ describe('AdminAnalyticsService', () => {
       const result = await service.getAiInteractionsOverTime();
 
       expect(result).toHaveLength(8);
+    });
+
+    it('puts each interaction in the bar of its India-time week, the current week last', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-16T06:00:00.000Z')); // Wed 16 Dec, IST
+      try {
+        const { service, aiInteractionLogModel } = buildService();
+        aiInteractionLogModel.aggregate.mockResolvedValue([
+          { _id: '2026-12-14', count: 5 },
+          { _id: '2026-12-07', count: 2 },
+        ]);
+
+        const result = await service.getAiInteractionsOverTime('weekly');
+
+        expect(result.map((p) => p.count).slice(-2)).toEqual([2, 5]);
+        // Monday 14 Dec, midnight in India.
+        expect(result[7].periodStart).toBe('2026-12-13T18:30:00.000Z');
+        const [pipeline] = aiInteractionLogModel.aggregate.mock.calls[0];
+        expect(pipeline[0].$match.createdAt.$gte.toISOString()).toBe('2026-10-25T18:30:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('lists the last 8 India-time days for the daily view, today last', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-13T20:30:00.000Z')); // Mon 14 Dec, 02:00 IST
+      try {
+        const { service, aiInteractionLogModel } = buildService();
+        aiInteractionLogModel.aggregate.mockResolvedValue([{ _id: '2026-12-14', count: 3 }]);
+
+        const result = await service.getAiInteractionsOverTime('daily');
+
+        expect(result[7]).toEqual({ periodStart: '2026-12-13T18:30:00.000Z', count: 3 });
+        expect(result[0].periodStart).toBe('2026-12-06T18:30:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });
