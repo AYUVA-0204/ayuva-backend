@@ -6,6 +6,22 @@ import { FounderMilestone, FounderMilestoneDocument } from './schemas/founder-mi
 import { FounderRisk, FounderRiskDocument } from './schemas/founder-risk.schema';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
+import { User, UserDocument, UserRole } from '../../core/users/schemas/user.schema';
+import {
+  Provider,
+  ProviderCategory,
+  ProviderDocument,
+  ProviderStatus,
+} from '../../core/providers/schemas/provider.schema';
+import {
+  Plan,
+  PlanDocument,
+  Subscription,
+  SubscriptionDocument,
+  SubscriptionStatus,
+} from '../subscriptions/schemas/subscription.schema';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AdminFounderService {
@@ -17,69 +33,71 @@ export class AdminFounderService {
     @InjectModel(FounderRisk.name)
     private readonly riskModel: Model<FounderRiskDocument>,
     private readonly auditLogService: AuditLogService,
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(Provider.name) private readonly providerModel: Model<ProviderDocument>,
+    @InjectModel(Plan.name) private readonly planModel: Model<PlanDocument>,
+    @InjectModel(Subscription.name)
+    private readonly subscriptionModel: Model<SubscriptionDocument>,
   ) {}
 
+  /**
+   * Figures AYUVA can work out from its own data. Company finances (capital
+   * raised, cash, burn, runway, margin, LTV/CAC) aren't recorded anywhere in
+   * AYUVA, so they come back empty (null) rather than as sample numbers.
+   */
   async getExecutiveMetrics() {
+    const now = Date.now();
+    const ninetyDaysAgo = new Date(now - 90 * DAY_MS);
+    // Desk-registered and family accounts can't sign in, so they don't count.
+    const canSignIn = {
+      role: UserRole.PATIENT,
+      managedBy: null,
+      managedByProviderId: null,
+      createdAt: { $lte: ninetyDaysAgo },
+    };
+    const [mrrRows, cohort, returning, hospitalPartners] = await Promise.all([
+      this.subscriptionModel.aggregate<{ mrr: number }>([
+        { $match: { status: SubscriptionStatus.ACTIVE } },
+        {
+          $lookup: {
+            from: this.planModel.collection.name,
+            localField: 'planId',
+            foreignField: '_id',
+            as: 'plan',
+          },
+        },
+        { $unwind: '$plan' },
+        { $group: { _id: null, mrr: { $sum: { $ifNull: ['$plan.priceMonthly', 0] } } } },
+      ]),
+      this.userModel.countDocuments(canSignIn),
+      this.userModel.countDocuments({ ...canSignIn, lastLoginAt: { $gte: ninetyDaysAgo } }),
+      this.providerModel.countDocuments({
+        type: ProviderCategory.HOSPITAL,
+        status: { $in: [ProviderStatus.ACTIVE, ProviderStatus.VERIFIED] },
+      }),
+    ]);
+    const mrr = mrrRows[0]?.mrr ?? 0;
     return {
-      arr: 14200000, // ₹1.42 Cr
-      mrr: 1183333,
-      momGrowthPercent: 18.4,
-      grossMarginPercent: 72.8,
-      netBurnRateMonthly: 350000,
-      runwayMonths: 28,
-      activePatientRetentionRate: 84.5,
-      ltvCacRatio: 4.8,
-      totalCapitalRaised: 30000000,
-      cashInBank: 9800000,
-      strategicPartnerCount: 42,
+      arr: mrr * 12,
+      mrr,
+      momGrowthPercent: null,
+      grossMarginPercent: null,
+      netBurnRateMonthly: null,
+      runwayMonths: null,
+      activePatientRetentionRate:
+        cohort > 0 ? Math.round((returning / cohort) * 1000) / 10 : null,
+      ltvCacRatio: null,
+      totalCapitalRaised: null,
+      cashInBank: null,
+      strategicPartnerCount: hospitalPartners,
     };
   }
 
+  // The vault, roadmap and risk register list only what was added to them. (An
+  // empty one used to be filled with sample entries, such as a pitch deck that
+  // didn't exist and a made-up Chief Medical Officer.)
   async getDocuments(actorId: string, actorName = 'Founder'): Promise<FounderDoc[]> {
-    let docs = await this.docModel.find().sort({ createdAt: -1 }).exec();
-    if (docs.length === 0) {
-      const defaultDocs = [
-        {
-          title: 'Ayuva Series-A Pitch Deck & Growth Thesis.pdf',
-          category: 'investor' as const,
-          confidentialityLevel: 'strictly_confidential' as const,
-          fileUrl: '/vault/docs/Ayuva_Series_A_Deck.pdf',
-          uploadedBy: 'Founder',
-          fileSizeBytes: 4200000,
-          accessCount: 14,
-        },
-        {
-          title: 'Board Resolutions & FY26 Budget Approval.pdf',
-          category: 'board' as const,
-          confidentialityLevel: 'strictly_confidential' as const,
-          fileUrl: '/vault/docs/Board_Resolutions_FY26.pdf',
-          uploadedBy: 'Founder',
-          fileSizeBytes: 1850000,
-          accessCount: 8,
-        },
-        {
-          title: 'Master Hospital Network Master Services Agreement (MSA).pdf',
-          category: 'legal' as const,
-          confidentialityLevel: 'restricted' as const,
-          fileUrl: '/vault/docs/Hospital_Network_MSA.pdf',
-          uploadedBy: 'Legal Counsel',
-          fileSizeBytes: 2400000,
-          accessCount: 22,
-        },
-        {
-          title: 'Ayuva AI 5-Year Clinical Evaluation & Governance Strategy.pdf',
-          category: 'strategy' as const,
-          confidentialityLevel: 'strictly_confidential' as const,
-          fileUrl: '/vault/docs/AI_Clinical_Strategy_2026_2031.pdf',
-          uploadedBy: 'Dr. Sarah Jenkins',
-          fileSizeBytes: 3100000,
-          accessCount: 19,
-        },
-      ];
-      await this.docModel.insertMany(defaultDocs);
-      docs = await this.docModel.find().sort({ createdAt: -1 }).exec();
-    }
-
+    const docs = await this.docModel.find().sort({ createdAt: -1 }).exec();
     await this.auditLogService.record({
       actorId: actorId as any,
       action: AuditAction.RECORD_VIEW,
@@ -108,45 +126,7 @@ export class AdminFounderService {
   }
 
   async getMilestones(): Promise<FounderMilestone[]> {
-    let list = await this.milestoneModel.find().sort({ targetQuarter: 1 }).exec();
-    if (list.length === 0) {
-      const defaultMilestones = [
-        {
-          title: 'Enterprise Hospital EMR Bi-Directional Synchronization',
-          targetQuarter: 'Q3 2026',
-          status: 'in_progress' as const,
-          owner: 'Engineering & Integration Ops',
-          progressPercent: 78,
-          notes: 'Integration running in staging testing across 4 hospital groups.',
-        },
-        {
-          title: 'ISO-27001 & ABDM Milestone 3 Production Audit',
-          targetQuarter: 'Q3 2026',
-          status: 'in_progress' as const,
-          owner: 'Security & Compliance',
-          progressPercent: 85,
-          notes: 'Final auditor review scheduled for mid-September.',
-        },
-        {
-          title: 'Expansion into Mumbai & Delhi Diagnostic Hubs',
-          targetQuarter: 'Q4 2026',
-          status: 'planned' as const,
-          owner: 'Network Growth Team',
-          progressPercent: 30,
-          notes: 'Initial provider letters of intent signed with 12 lab chains.',
-        },
-        {
-          title: 'Multi-Language Voice Assisted Symptom Navigation',
-          targetQuarter: 'Q1 2027',
-          status: 'planned' as const,
-          owner: 'AI Research Group',
-          progressPercent: 15,
-          notes: 'Hindi, Kannada, and Tamil clinical dataset preparation.',
-        },
-      ];
-      await this.milestoneModel.insertMany(defaultMilestones);
-      list = await this.milestoneModel.find().sort({ targetQuarter: 1 }).exec();
-    }
+    const list = await this.milestoneModel.find().sort({ targetQuarter: 1 }).exec();
     return list;
   }
 
@@ -162,40 +142,7 @@ export class AdminFounderService {
   }
 
   async getRisks(): Promise<FounderRisk[]> {
-    let risks = await this.riskModel.find().sort({ impact: -1 }).exec();
-    if (risks.length === 0) {
-      const defaultRisks = [
-        {
-          title: 'Clinical Boundary Policy Compliance & Safe AI Output',
-          category: 'clinical_safety' as const,
-          impact: 'high' as const,
-          likelihood: 'low' as const,
-          mitigationStrategy: 'Hardcoded guardrails, zero automated prescribing, and mandatory doctor escalation for red-flag symptoms.',
-          owner: 'Dr. Sarah Jenkins (Chief Medical Officer)',
-          status: 'mitigated' as const,
-        },
-        {
-          title: 'Health Data Residency & ABDM Regulatory Updates',
-          category: 'regulatory' as const,
-          impact: 'high' as const,
-          likelihood: 'medium' as const,
-          mitigationStrategy: '100% India-local AWS/GCP data residency with encrypted field-level vault KMS.',
-          owner: 'Compliance Lead',
-          status: 'active' as const,
-        },
-        {
-          title: 'External LIMS / EMR API Latency Spikes during Peak Hours',
-          category: 'cybersecurity' as const,
-          impact: 'medium' as const,
-          likelihood: 'medium' as const,
-          mitigationStrategy: 'Asynchronous BullMQ job queue with exponential backoff and circuit-breaking proxies.',
-          owner: 'Infrastructure Lead',
-          status: 'monitoring' as const,
-        },
-      ];
-      await this.riskModel.insertMany(defaultRisks);
-      risks = await this.riskModel.find().sort({ impact: -1 }).exec();
-    }
+    const risks = await this.riskModel.find().sort({ impact: -1 }).exec();
     return risks;
   }
 
