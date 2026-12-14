@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { AdminIssue, AdminIssueDocument, IssueDomain, IssueSeverity, IssueStatus } from './schemas/admin-issue.schema';
+import { AdminIssue, AdminIssueDocument, IssueSeverity, IssueStatus } from './schemas/admin-issue.schema';
 import { CreateIssueDto } from './dto/create-issue.dto';
 import { QueryIssuesDto, ResolveIssueDto, UpdateIssueDto, AddTimelineEventDto } from './dto/operations.dto';
 import { AuditLogService } from '../../audit-log/audit-log.service';
@@ -15,94 +15,10 @@ export class AdminOperationsService {
     private readonly auditLogService: AuditLogService,
   ) {}
 
+  // Lists only issues people raised. (It used to insert five sample issues,
+  // such as Apollo Spectra and Dr. Lal PathLabs, into an empty collection; they
+  // showed on the Command Center as if they were real.)
   async findAll(query: QueryIssuesDto): Promise<AdminIssue[]> {
-    const count = await this.issueModel.countDocuments().exec();
-    if (count === 0) {
-      const initialIssues = [
-        {
-          title: 'EMR Slot Mismatch after provider reschedule',
-          description: 'Provider Dr. Arvind Menon rescheduled Monday morning slots on hospital portal, but Ayuva booking engine retained old slot mapping resulting in 1 booking clash.',
-          domain: IssueDomain.APPOINTMENTS,
-          severity: IssueSeverity.HIGH,
-          status: IssueStatus.INVESTIGATING,
-          assignedTo: 'Vikram Mehta',
-          slaDeadline: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
-          affectedEntity: { type: 'Hospital', name: 'Apollo Spectra Hospital', identifier: 'HOSP-APOLLO-01' },
-          evidence: ['SlotSync_Log_2026-08-20.json', 'BookingRef_#BK-9902'],
-          timeline: [
-            { id: 'ev-1', timestamp: new Date(Date.now() - 3600 * 1000).toISOString(), actor: 'System Monitoring', action: 'Mismatch Flag Raised', notes: 'EMR sync discrepancy detected between source ID 4920 and ledger.' },
-            { id: 'ev-2', timestamp: new Date(Date.now() - 1800 * 1000).toISOString(), actor: 'Vikram Mehta', action: 'Assigned and Investigating', notes: 'Contacted Apollo EMR administrator to confirm authoritative slot state.' },
-          ],
-        },
-        {
-          title: 'Lab Report delivery webhook timeout (>10s)',
-          description: 'Remote LIMS API at Dr. Lal PathLabs Indiranagar timed out after 10000ms during automated delivery of patient lipid panel.',
-          domain: IssueDomain.LABS,
-          severity: IssueSeverity.CRITICAL,
-          status: IssueStatus.OPEN,
-          assignedTo: 'Unassigned',
-          slaDeadline: new Date(Date.now() + 1 * 3600 * 1000).toISOString(),
-          affectedEntity: { type: 'Diagnostic Lab', name: 'Dr. Lal PathLabs - Indiranagar', identifier: 'LAB-LAL-IND' },
-          evidence: ['Webhook_Timeout_Trace_504.log'],
-          timeline: [
-            { id: 'ev-3', timestamp: new Date(Date.now() - 2400 * 1000).toISOString(), actor: 'Webhook Gateway', action: 'Delivery Failed', notes: 'HTTP 504 Gateway Timeout from remote endpoint.' },
-          ],
-        },
-        {
-          title: 'AI dosage clarification safety guard review',
-          domain: IssueDomain.AI,
-          description: 'User prompt contained ambiguous medication dosage query. AI Assistant correctly prompted user to verify with doctor, but flagged for human clinical quality audit.',
-          severity: IssueSeverity.MEDIUM,
-          status: IssueStatus.TRIAGED,
-          assignedTo: 'Dr. Sarah Jenkins',
-          slaDeadline: new Date(Date.now() + 4 * 3600 * 1000).toISOString(),
-          affectedEntity: { type: 'AI Log', name: 'Interaction #AI-9021', identifier: 'INT-9021' },
-          evidence: ['Transcript_AI_9021.txt'],
-          timeline: [
-            { id: 'ev-4', timestamp: new Date(Date.now() - 5000 * 1000).toISOString(), actor: 'AI Guardrail Engine', action: 'Safety Tag Triggered', notes: 'Prescription clarification rubric scored 84/100.' },
-          ],
-        },
-        {
-          title: 'Patient consent revoked for secondary consultation',
-          domain: IssueDomain.RECORDS,
-          description: 'Patient requested immediate revocation of consent token for Fortis Hospital review desk.',
-          severity: IssueSeverity.LOW,
-          status: IssueStatus.RESOLVED,
-          assignedTo: 'Support Desk',
-          slaDeadline: new Date(Date.now() - 10000 * 1000).toISOString(),
-          affectedEntity: { type: 'Patient', name: 'Rahul Sharma', identifier: 'USR-RAHUL-01' },
-          evidence: ['Consent_Revoke_Req_903.json'],
-          resolutionReason: 'Access token invalidated and audit event generated.',
-          resolutionOutcome: 'Consent Cutoff Confirmed',
-          resolvedBy: 'Support Desk',
-          resolvedAt: new Date(Date.now() - 5000 * 1000),
-          timeline: [
-            { id: 'ev-5', timestamp: new Date(Date.now() - 15000 * 1000).toISOString(), actor: 'Patient Portal', action: 'Revocation Requested', notes: 'User triggered consent withdrawal.' },
-            { id: 'ev-6', timestamp: new Date(Date.now() - 5000 * 1000).toISOString(), actor: 'Support Desk', action: 'Resolved: Consent Cutoff Confirmed', notes: 'Token destroyed in KMS.' },
-          ],
-        },
-        {
-          title: 'Duplicate payment webhook received from Razorpay',
-          domain: IssueDomain.BILLING,
-          description: 'Razorpay delivered the payment.captured webhook twice for the same transaction within 3 seconds.',
-          severity: IssueSeverity.MEDIUM,
-          status: IssueStatus.RESOLVED,
-          assignedTo: 'Finance Team',
-          slaDeadline: new Date(Date.now() - 8000 * 1000).toISOString(),
-          affectedEntity: { type: 'Transaction', name: 'Payment TXN-99120', identifier: 'TXN-99120' },
-          evidence: ['Idempotency_Key_Match.log'],
-          resolutionReason: 'Idempotency key prevented duplicate ledger debit.',
-          resolutionOutcome: 'Duplicate Discarded Safely',
-          resolvedBy: 'Finance Reconciler',
-          resolvedAt: new Date(Date.now() - 7000 * 1000),
-          timeline: [
-            { id: 'ev-7', timestamp: new Date(Date.now() - 9000 * 1000).toISOString(), actor: 'Razorpay Webhook', action: 'Duplicate Received', notes: 'Idempotency key matched existing transaction.' },
-          ],
-        },
-      ];
-      await this.issueModel.insertMany(initialIssues);
-    }
-
     const filter: Record<string, unknown> = {};
     if (query.domain) filter.domain = query.domain;
     if (query.severity) filter.severity = query.severity;
