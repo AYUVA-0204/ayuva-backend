@@ -85,6 +85,11 @@ import { Teleconsult, TeleconsultSchema } from './teleconsult/schemas/teleconsul
 import { PartnerVaultController } from './vault/partner-vault.controller';
 import { VaultNote, VaultNoteSchema } from './vault/schemas/vault-note.schema';
 import { OrderSet, OrderSetSchema } from './vault/schemas/order-set.schema';
+import {
+  ResultReview,
+  ResultReviewSchema,
+} from './clinical/schemas/result-review.schema';
+import { PartnerResultsReviewService } from './clinical/partner-results-review.service';
 import { PartnerOrderSetsService } from './vault/partner-order-sets.service';
 import { VaultFile, VaultFileSchema } from './vault/schemas/vault-file.schema';
 import {
@@ -382,6 +387,7 @@ import {
       { name: PartnerServicePrice.name, schema: PartnerServicePriceSchema },
       { name: VaultNote.name, schema: VaultNoteSchema },
       { name: OrderSet.name, schema: OrderSetSchema },
+      { name: ResultReview.name, schema: ResultReviewSchema },
       { name: Teleconsult.name, schema: TeleconsultSchema },
       { name: VaultFile.name, schema: VaultFileSchema },
       { name: PartnerAdmissionCharge.name, schema: PartnerAdmissionChargeSchema },
@@ -490,6 +496,7 @@ import {
     PartnerChargesService,
     PartnerVaultService,
     PartnerOrderSetsService,
+    PartnerResultsReviewService,
     PartnerTeleconsultService,
     TeleconsultGateway,
     PartnerPatientsService,

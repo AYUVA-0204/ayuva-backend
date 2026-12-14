@@ -2,6 +2,7 @@ import { parseCv } from './cv-parse';
 import { readDocumentText } from '../core/records/document-text';
 import { PartnerDigestService } from './clinical/partner-digest.service';
 import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
+import { PartnerResultsReviewService } from './clinical/partner-results-review.service';
 import { RecordViewKeysService } from './record-view-keys.service';
 import { PartnerPreVisitService } from './clinical/partner-pre-visit.service';
 import { PartnerOverviewService } from './partner-overview.service';
@@ -142,6 +143,7 @@ export class PartnerController {
     private readonly digests: PartnerDigestService,
     private readonly overview: PartnerOverviewService,
     private readonly analytics: PartnerAnalyticsService,
+    private readonly resultsReview: PartnerResultsReviewService,
   ) {}
 
   // ── P01/P02 profile, verification status, availability ─────────────────────
@@ -291,6 +293,26 @@ export class PartnerController {
   @ApiOperation({ summary: 'Reopen a slot that was closed' })
   unblockSlot(@CurrentUser() u: JwtPayload, @Param('id') id: string) {
     return this.profile.setSlotBlocked(u.sub, id, false);
+  }
+
+  // ── Lab results to review (doctor dashboard) ─────────────────────────────
+  @Get('dashboard/results-to-review')
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.RECORDS_VIEW)
+  @ApiOperation({
+    summary:
+      'Lab results verified in the last 14 days for tests I ordered, abnormal first, until I mark them reviewed',
+  })
+  resultsToReview(@PartnerCtx() actor: PartnerActor) {
+    return this.resultsReview.list(actor);
+  }
+
+  @Post('dashboard/results-to-review/:key/reviewed')
+  @HttpCode(200)
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.RECORDS_VIEW)
+  markResultReviewed(@PartnerCtx() actor: PartnerActor, @Param('key') key: string) {
+    return this.resultsReview.markReviewed(actor, key);
   }
 
   // ── P03 dashboard ──────────────────────────────────────────────────────────
