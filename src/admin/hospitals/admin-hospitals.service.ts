@@ -7,12 +7,20 @@ import { CreateHospitalDto } from './dto/create-hospital.dto';
 import { UpdateHospitalDto } from './dto/update-hospital.dto';
 import { AdminHospitalResponseDto } from './dto/admin-hospital-response.dto';
 import { buildSafeRegex } from '../../common/utils/regex.util';
+import {
+  Provider,
+  ProviderCategory,
+  ProviderDocument,
+} from '../../core/providers/schemas/provider.schema';
+import { DIRECTORY_STATUS, mergeByName, partnerStatusesFor } from '../partner-directory';
 
 @Injectable()
 export class AdminHospitalsService {
   constructor(
     @InjectModel(Hospital.name)
     private readonly hospitalModel: Model<HospitalDocument>,
+    @InjectModel(Provider.name)
+    private readonly providerModel: Model<ProviderDocument>,
   ) {}
 
   async findAll(query: QueryAdminHospitalsDto): Promise<AdminHospitalResponseDto[]> {
@@ -27,12 +35,48 @@ export class AdminHospitalsService {
 
     const filter = and.length > 0 ? { $and: and } : {};
 
-    const hospitals = await this.hospitalModel
-      .find(filter)
-      .sort({ name: 1 })
-      .exec();
+    // Hospitals that joined through the Partner Portal are listed too.
+    const partnerFilter: Record<string, unknown> = { type: ProviderCategory.HOSPITAL };
+    if (query.search) {
+      const re = buildSafeRegex(query.search);
+      partnerFilter.$or = [{ name: re }, { specialty: re }];
+    }
+    if (query.status) partnerFilter.status = { $in: partnerStatusesFor(query.status) };
 
-    return hospitals.map((h) => this.toResponse(h));
+    const [hospitals, partners] = await Promise.all([
+      this.hospitalModel.find(filter).sort({ name: 1 }).exec(),
+      query.type && query.type !== HospitalType.HOSPITAL
+        ? Promise.resolve([])
+        : this.providerModel.find(partnerFilter).exec(),
+    ]);
+
+    return mergeByName(
+      hospitals.map((h) => this.toResponse(h)),
+      partners.map((p) => this.partnerRow(p)),
+    );
+  }
+
+  private partnerRow(p: ProviderDocument): AdminHospitalResponseDto {
+    return {
+      id: p.id,
+      name: p.name,
+      type: HospitalType.HOSPITAL,
+      specialty: p.specialty ?? [],
+      locations: (p.locations ?? []).map((l) => ({
+        label: l.label,
+        address: l.address,
+        lat: l.lat,
+        lng: l.lng,
+      })),
+      languages: p.languages ?? [],
+      rating: p.rating ?? 0,
+      avgWaitMinutes: p.avgWaitMinutes ?? 0,
+      status: (DIRECTORY_STATUS[p.status] ?? 'PENDING') as HospitalStatus,
+      profileImageUrl: p.profileImageUrl,
+      departments: [],
+      facilities: [],
+      source: 'partner',
+    };
   }
 
   async findOne(id: string): Promise<AdminHospitalResponseDto> {
@@ -140,6 +184,7 @@ export class AdminHospitalsService {
       profileImageUrl: hospital.profileImageUrl,
       departments: hospital.departments,
       facilities: hospital.facilities,
+      source: 'directory',
     };
   }
 }

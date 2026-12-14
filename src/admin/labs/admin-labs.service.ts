@@ -12,6 +12,12 @@ import { AdminLabDeliveriesService } from '../lab-deliveries/admin-lab-deliverie
 import { CreateDiagnosticTestDto } from '../diagnostic-tests/dto/create-diagnostic-test.dto';
 import { UpdateDiagnosticTestDto } from '../diagnostic-tests/dto/update-diagnostic-test.dto';
 import { UpdateLabDeliveryDto } from '../lab-deliveries/dto/update-lab-delivery.dto';
+import {
+  Provider,
+  ProviderCategory,
+  ProviderDocument,
+} from '../../core/providers/schemas/provider.schema';
+import { DIRECTORY_STATUS, mergeByName, partnerStatusesFor } from '../partner-directory';
 
 @Injectable()
 export class AdminLabsService {
@@ -20,6 +26,8 @@ export class AdminLabsService {
     private readonly labModel: Model<LabDocument>,
     private readonly diagnosticTestsService: AdminDiagnosticTestsService,
     private readonly labDeliveriesService: AdminLabDeliveriesService,
+    @InjectModel(Provider.name)
+    private readonly providerModel: Model<ProviderDocument>,
   ) {}
 
   async findAll(query: QueryAdminLabsDto): Promise<AdminLabResponseDto[]> {
@@ -33,8 +41,36 @@ export class AdminLabsService {
 
     const filter = and.length > 0 ? { $and: and } : {};
 
-    const labs = await this.labModel.find(filter).sort({ name: 1 }).exec();
-    return labs.map((l) => this.toResponse(l));
+    // Diagnostic centres that joined through the Partner Portal are listed too.
+    const partnerFilter: Record<string, unknown> = { type: ProviderCategory.DIAGNOSTIC };
+    if (query.search) {
+      const re = buildSafeRegex(query.search);
+      partnerFilter.$or = [{ name: re }, { specialty: re }];
+    }
+    if (query.status) partnerFilter.status = { $in: partnerStatusesFor(query.status) };
+
+    const [labs, partners] = await Promise.all([
+      this.labModel.find(filter).sort({ name: 1 }).exec(),
+      this.providerModel.find(partnerFilter).exec(),
+    ]);
+    return mergeByName(
+      labs.map((l) => this.toResponse(l)),
+      partners.map((p) => this.partnerRow(p)),
+    );
+  }
+
+  private partnerRow(p: ProviderDocument): AdminLabResponseDto {
+    return {
+      id: p.id,
+      name: p.name,
+      specialty: p.specialty ?? [],
+      languages: p.languages ?? [],
+      locations: (p.locations ?? []).map((l) => ({ label: l.label, address: l.address })),
+      rating: p.rating ?? 0,
+      status: DIRECTORY_STATUS[p.status] ?? 'PENDING',
+      profileImageUrl: p.profileImageUrl,
+      source: 'partner',
+    };
   }
 
   async findOne(id: string): Promise<AdminLabResponseDto> {
@@ -189,6 +225,7 @@ export class AdminLabsService {
       rating: lab.rating,
       status: lab.status,
       profileImageUrl: lab.profileImageUrl,
+      source: 'directory',
     };
   }
 }

@@ -32,4 +32,10 @@ export class AdminLabResponseDto {
 
   @ApiPropertyOptional({ example: 'https://cdn.ayuva.health/labs/l1.jpg' })
   profileImageUrl?: string;
+
+  @ApiPropertyOptional({
+    enum: ['directory', 'partner'],
+    description: 'partner: signed up through the Partner Portal; managed on the Providers page',
+  })
+  source?: 'directory' | 'partner';
 }

@@ -51,4 +51,10 @@ export class AdminHospitalResponseDto {
 
   @ApiPropertyOptional({ type: [String] })
   facilities: string[];
+
+  @ApiPropertyOptional({
+    enum: ['directory', 'partner'],
+    description: 'partner: signed up through the Partner Portal; managed on the Providers page',
+  })
+  source?: 'directory' | 'partner';
 }
