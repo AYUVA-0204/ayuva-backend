@@ -31,6 +31,14 @@ export class UpdateSurfaceDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(20000)
   systemPrompt?: string;
 
+  @ApiPropertyOptional({ example: 'warm_concise' })
+  @IsOptional() @IsString() @MaxLength(60)
+  tonePreset?: string;
+
+  @ApiPropertyOptional({ example: 'Warm, reassuring concierge tone in plain everyday English.' })
+  @IsOptional() @IsString() @MaxLength(1000)
+  tone?: string;
+
   @ApiPropertyOptional({ type: [String] })
   @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true })
   safetyGuards?: string[];
@@ -72,4 +80,28 @@ export class ResumeSurfaceDto {
   @IsOptional()
   @IsIn(PAUSABLE_RECORD_TYPES)
   recordType?: string;
+}
+
+export class TestSurfaceToneDto {
+  @ApiProperty({ example: 'How does the Emergency Health ID work?' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(2000)
+  sampleMessage: string;
+
+  @ApiPropertyOptional({ example: 'warm_concise' })
+  @IsOptional() @IsString() @MaxLength(60)
+  tonePreset?: string;
+
+  @ApiPropertyOptional({ example: 'Warm, clear concierge tone.' })
+  @IsOptional() @IsString() @MaxLength(1000)
+  tone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional() @IsString() @MaxLength(20000)
+  systemPrompt?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional() @IsNumber() @Min(0) @Max(2)
+  temperature?: number;
 }

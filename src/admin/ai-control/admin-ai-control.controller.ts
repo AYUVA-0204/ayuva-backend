@@ -11,6 +11,7 @@ import {
   PauseSurfaceDto,
   ResumeSurfaceDto,
   RollbackSurfaceDto,
+  TestSurfaceToneDto,
   UpdateSurfaceDto,
 } from './dto/surface.dto';
 
@@ -26,9 +27,23 @@ export class AdminAiControlController {
     return this.aiControlService.getAvailableModels();
   }
 
+  @Get('tone-presets')
+  getTonePresets() {
+    return this.aiControlService.getTonePresets();
+  }
+
   @Get('surfaces')
   async getSurfaces() {
     return this.aiControlService.getSurfaces();
+  }
+
+  @Post('surfaces/:surfaceKey/test-tone')
+  @HttpCode(200)
+  async testSurfaceTone(
+    @Param('surfaceKey') surfaceKey: string,
+    @Body() dto: TestSurfaceToneDto,
+  ) {
+    return this.aiControlService.testSurfaceTone(surfaceKey, dto);
   }
 
   @Put('surfaces/:surfaceKey')

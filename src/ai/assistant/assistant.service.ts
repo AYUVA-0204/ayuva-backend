@@ -1,15 +1,31 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import type { Model } from 'mongoose';
 import { ChatRequestDto } from './dto/chat-request.dto';
 import { AssistantResponseScope, ChatResponseDto } from './dto/chat-response.dto';
+import type { ChatSuggestedActionDto } from './dto/mobile-chat-response.dto';
 import { AiInteractionLogService } from '../ai-interaction-log/ai-interaction-log.service';
 import { AiService } from '../ai-interaction-log/schemas/ai-interaction-log.schema';
 import { ClaudeService } from '../claude/claude.service';
 import { AiSource } from '../common/ai-source.enum';
 import { AI_DISCLAIMER } from '../common/ai-disclaimer.constant';
+import {
+  AiSurfaceConfig,
+  type AiSurfaceConfigDocument,
+} from '../../admin/ai-control/schemas/ai-surface-config.schema';
+import {
+  DEFAULT_ASSISTANT_TONE,
+  DEFAULT_TONE_PRESET,
+  TONE_PRESETS,
+  buildAssistantSystemPrompt,
+  buildSmartFallbackReply,
+  hasAppHelpIntent,
+  resolveSuggestedActions,
+  resolveToneInstruction,
+} from './app-knowledge';
 
-// Keyword heuristic standing in for real intent classification (TRD §6) —
-// anything that reads as a request for diagnosis/treatment must be redirected,
-// never answered, regardless of how the real model would later handle it.
+// Purely clinical/prescriptive phrases that must always be safely redirected
+// unless paired with an explicit Ayuva app-operation question.
 const CLINICAL_KEYWORDS = [
   'diagnose',
   'diagnosis',
@@ -29,78 +45,149 @@ const CLINICAL_KEYWORDS = [
   'cure for',
 ];
 
-const ORGANIZATIONAL_REPLIES = [
-  "You can book a specialist from the Providers tab — search by specialty, then pick an open slot.",
-  "Your uploaded reports live in the Records vault — tap any record to see its plain-language summary once it's interpreted.",
-  "I can help you navigate the app — book appointments, find providers, organize records, and set medication reminders. What would you like to do?",
-  "You can set up medication reminders from the Medications tab — add a schedule and I'll keep track of doses and refills.",
-  "Your care journey shows the steps ahead of you — check the Journey tab to see what's next and mark steps as done.",
-];
-
 const CLINICAL_REDIRECT_REPLY =
-  "I can't answer clinical questions like that — please consult a qualified healthcare professional. If you'd like, I can help you start a symptom navigation to find the right type of care, or find a provider near you.";
+  "I can't answer clinical questions, diagnose conditions, or recommend medicines — please consult a qualified healthcare professional. If you'd like, I can help you start Symptom Navigation to find the right specialist, or search doctors and tests in the Explore tab.";
 
-const ASSISTANT_SYSTEM_PROMPT = `You are the in-app assistant for Ayuva, a healthcare navigation app. You ONLY help with using the app: booking appointments with providers (Providers tab), the medical records vault (Records tab), medication reminders (Medications tab), care journey steps (Journey tab), and symptom navigation.
-You must NEVER diagnose, name conditions, suggest medicines or doses, or interpret symptoms or results. If the user asks anything clinical or about their health condition, set scope to "clinical".
-Reply in the user's language, in at most 3 short sentences.
-JSON shape: {"scope":"organizational"|"clinical","reply":"<text; empty if clinical>"}`;
+export interface AssistantContextOptions {
+  context?: string;
+  contextLabel?: string;
+  contextId?: string;
+  tonePreset?: string;
+}
+
+export interface AssistantChatResult extends ChatResponseDto {
+  suggestedActions: ChatSuggestedActionDto[];
+}
+
+export interface AgentProfileResponse {
+  surfaceKey: string;
+  displayName: string;
+  version: string;
+  model: string;
+  temperature: number;
+  activeTonePreset: string;
+  activeToneLabel: string;
+  activeToneInstruction: string;
+  safetyGuards: string[];
+  knowledgeTopics: string[];
+  availableTones: typeof TONE_PRESETS;
+}
 
 @Injectable()
 export class AssistantService {
+  private cachedConfig: { value: Partial<AiSurfaceConfig> | null; expiresAt: number } = {
+    value: null,
+    expiresAt: 0,
+  };
+
   constructor(
     private readonly aiInteractionLogService: AiInteractionLogService,
     private readonly claude: ClaudeService,
+    @Optional()
+    @InjectModel(AiSurfaceConfig.name)
+    private readonly surfaceModel?: Model<AiSurfaceConfigDocument>,
   ) {}
 
-  async chat(userId: string, dto: ChatRequestDto): Promise<ChatResponseDto> {
-    const startedAt = Date.now();
-    const text = dto.message.toLowerCase();
-    const soundsClinical = CLINICAL_KEYWORDS.some((k) => text.includes(k));
+  invalidateConfigCache() {
+    this.cachedConfig = { value: null, expiresAt: 0 };
+  }
 
-    let response: ChatResponseDto = soundsClinical
-      ? {
-          reply: CLINICAL_REDIRECT_REPLY,
-          scope: AssistantResponseScope.CLINICAL_REDIRECT,
-          source: AiSource.MOCK,
-          disclaimer: AI_DISCLAIMER,
-        }
-      : {
-          reply: this.pickOrganizationalReply(dto.message),
-          scope: AssistantResponseScope.ORGANIZATIONAL,
-          source: AiSource.MOCK,
-          disclaimer: AI_DISCLAIMER,
-        };
-
-    // The keyword gate above is the safety floor: clinical-sounding messages
-    // are never sent to the model. Otherwise Claude answers app-navigation
-    // questions and may itself flag a message as clinical.
-    if (!soundsClinical && this.claude.isEnabled()) {
-      const ai = await this.claude.completeJson<{ scope?: string; reply?: string }>({
-        system: ASSISTANT_SYSTEM_PROMPT,
-        user: dto.message,
-        maxTokens: 400,
-      });
-      if (ai?.scope === 'clinical') {
-        response = {
-          reply: CLINICAL_REDIRECT_REPLY,
-          scope: AssistantResponseScope.CLINICAL_REDIRECT,
-          source: AiSource.REAL,
-          disclaimer: AI_DISCLAIMER,
-        };
-      } else if (ai?.scope === 'organizational' && ai.reply?.trim()) {
-        response = {
-          reply: ai.reply.trim(),
-          scope: AssistantResponseScope.ORGANIZATIONAL,
-          source: AiSource.REAL,
-          disclaimer: AI_DISCLAIMER,
-        };
-      }
+  private async getLiveSurfaceConfig(): Promise<Partial<AiSurfaceConfig> | null> {
+    if (!this.surfaceModel) return null;
+    const now = Date.now();
+    if (now < this.cachedConfig.expiresAt) return this.cachedConfig.value;
+    try {
+      const doc = await this.surfaceModel.findOne({ surfaceKey: 'assistant' }).lean().exec();
+      this.cachedConfig = { value: doc ?? null, expiresAt: now + 15_000 };
+      return this.cachedConfig.value;
+    } catch {
+      return null;
     }
+  }
+
+  async getAgentProfile(): Promise<AgentProfileResponse> {
+    const cfg = await this.getLiveSurfaceConfig();
+    const presetId = cfg?.tonePreset || DEFAULT_TONE_PRESET;
+    const presetObj = TONE_PRESETS.find((p) => p.id === presetId) ?? TONE_PRESETS[0];
+    return {
+      surfaceKey: 'assistant',
+      displayName: cfg?.displayName || 'Ask AYUVA — In-App Help & Navigation Agent',
+      version: cfg?.version || 'v2.2.0',
+      model: cfg?.model || 'claude-sonnet',
+      temperature: typeof cfg?.temperature === 'number' ? cfg.temperature : 0.25,
+      activeTonePreset: presetObj.id,
+      activeToneLabel: presetObj.label,
+      activeToneInstruction: resolveToneInstruction(presetId, cfg?.tone),
+      safetyGuards: cfg?.safetyGuards?.length
+        ? cfg.safetyGuards
+        : [
+            'Never diagnose conditions or interpret clinical risk',
+            'Never recommend medicines, treatments, or dosages',
+            'Redirect purely clinical questions to a qualified clinician',
+            'Answer app operations accurately for all tabs, Health Passport, and Emergency ID',
+          ],
+      knowledgeTopics: [
+        'Emergency Health ID Card, Card Flip & Patient Intake QR (Profile & Home ID pill)',
+        'Health Passport / Record Vault Custom Folders, Uploads, AI Report Insights & Sharing',
+        'Explore Marketplace Search, Voice Search, Category Filters, Compare & Instant Booking',
+        'Care Journey Steps, Symptom Navigation & Appointment Prep Packs',
+        'Medications & Reminders, Family Profiles & Medical Wallet',
+      ],
+      availableTones: TONE_PRESETS,
+    };
+  }
+
+  async previewTone(params: {
+    sampleMessage: string;
+    tone?: string;
+    tonePreset?: string;
+    systemPrompt?: string;
+    temperature?: number;
+  }) {
+    const cfg = await this.getLiveSurfaceConfig();
+    const presetId = params.tonePreset || cfg?.tonePreset || DEFAULT_TONE_PRESET;
+    const presetObj = TONE_PRESETS.find((p) => p.id === presetId) ?? TONE_PRESETS[0];
+    const activeToneInstruction = resolveToneInstruction(presetId, params.tone ?? cfg?.tone);
+
+    const result = await this.runCompletion(
+      params.sampleMessage,
+      { context: 'home', tonePreset: presetId },
+      {
+        systemPrompt: params.systemPrompt ?? cfg?.systemPrompt,
+        tone: params.tone ?? cfg?.tone,
+        tonePreset: presetId,
+        safetyGuards: cfg?.safetyGuards,
+        temperature: params.temperature ?? cfg?.temperature,
+      },
+    );
+
+    return {
+      sampleMessage: params.sampleMessage,
+      reply: result.reply,
+      scope: result.scope,
+      source: result.source,
+      tonePreset: presetObj.id,
+      toneLabel: presetObj.label,
+      activeToneInstruction,
+      suggestedActions: result.suggestedActions,
+      version: cfg?.version || 'v2.2.0',
+      safetyGuards: cfg?.safetyGuards ?? [],
+    };
+  }
+
+  async chat(
+    userId: string,
+    dto: ChatRequestDto,
+    ctx: AssistantContextOptions = {},
+  ): Promise<AssistantChatResult> {
+    const startedAt = Date.now();
+    const cfg = await this.getLiveSurfaceConfig();
+    const response = await this.runCompletion(dto.message, ctx, cfg ?? undefined);
 
     await this.aiInteractionLogService.record({
       userId,
       service: AiService.ASSISTANT,
-      input: { message: dto.message },
+      input: { message: dto.message, context: ctx.context },
       outcome: { scope: response.scope, reply: response.reply },
       latencyMs: Date.now() - startedAt,
       source: response.source,
@@ -110,16 +197,104 @@ export class AssistantService {
     return response;
   }
 
-  private pickOrganizationalReply(message: string): string {
-    const idx = this.hashToIndex(message, ORGANIZATIONAL_REPLIES.length);
-    return ORGANIZATIONAL_REPLIES[idx];
-  }
+  private async runCompletion(
+    rawMessage: string,
+    ctx: AssistantContextOptions,
+    cfg?: Partial<AiSurfaceConfig>,
+  ): Promise<AssistantChatResult> {
+    const text = rawMessage.toLowerCase();
+    const hasClinicalKeyword = CLINICAL_KEYWORDS.some((k) => text.includes(k));
+    const hasAppIntent = hasAppHelpIntent(rawMessage);
+    const pureClinical = hasClinicalKeyword && !hasAppIntent;
 
-  private hashToIndex(seed: string, mod: number): number {
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) {
-      hash = (hash * 31 + seed.charCodeAt(i)) % 2147483647;
+    let response: AssistantChatResult;
+    if (pureClinical) {
+      response = {
+        reply: CLINICAL_REDIRECT_REPLY,
+        scope: AssistantResponseScope.CLINICAL_REDIRECT,
+        source: AiSource.MOCK,
+        disclaimer: AI_DISCLAIMER,
+        suggestedActions: [
+          {
+            id: 'nav_symptoms',
+            label: 'Start Symptom Navigation',
+            icon: 'assistant',
+            route: '/symptoms',
+            consequential: false,
+          },
+          {
+            id: 'nav_explore',
+            label: 'Browse Doctors in Explore',
+            icon: 'search',
+            route: '/(tabs)/explore',
+            consequential: false,
+          },
+        ],
+      };
+      return response;
     }
-    return mod > 0 ? Math.abs(hash) % mod : 0;
+
+    const smartFallback = buildSmartFallbackReply(rawMessage, ctx.context);
+    response = {
+      reply: smartFallback.reply,
+      scope: AssistantResponseScope.ORGANIZATIONAL,
+      source: AiSource.MOCK,
+      disclaimer: AI_DISCLAIMER,
+      suggestedActions: smartFallback.suggestedActions,
+    };
+
+    if (this.claude.isEnabled() && cfg?.isActive !== false) {
+      const systemPrompt = buildAssistantSystemPrompt({
+        basePrompt: cfg?.systemPrompt,
+        tone: cfg?.tone ?? DEFAULT_ASSISTANT_TONE,
+        tonePreset: ctx.tonePreset || cfg?.tonePreset || DEFAULT_TONE_PRESET,
+        safetyGuards: cfg?.safetyGuards,
+        context: ctx.context,
+        contextLabel: ctx.contextLabel,
+        contextId: ctx.contextId,
+      });
+
+      const ai = await this.claude.completeJson<{ scope?: string; reply?: string }>({
+        system: systemPrompt,
+        user: rawMessage,
+        maxTokens: 450,
+        temperature: typeof cfg?.temperature === 'number' ? cfg.temperature : 0.25,
+      });
+
+      if (ai?.scope === 'clinical' && !hasAppIntent) {
+        response = {
+          reply: CLINICAL_REDIRECT_REPLY,
+          scope: AssistantResponseScope.CLINICAL_REDIRECT,
+          source: AiSource.REAL,
+          disclaimer: AI_DISCLAIMER,
+          suggestedActions: [
+            {
+              id: 'nav_symptoms',
+              label: 'Start Symptom Navigation',
+              icon: 'assistant',
+              route: '/symptoms',
+              consequential: false,
+            },
+            {
+              id: 'nav_explore',
+              label: 'Browse Doctors in Explore',
+              icon: 'search',
+              route: '/(tabs)/explore',
+              consequential: false,
+            },
+          ],
+        };
+      } else if (ai?.reply?.trim()) {
+        response = {
+          reply: ai.reply.trim(),
+          scope: AssistantResponseScope.ORGANIZATIONAL,
+          source: AiSource.REAL,
+          disclaimer: AI_DISCLAIMER,
+          suggestedActions: resolveSuggestedActions(rawMessage, ctx.context),
+        };
+      }
+    }
+
+    return response;
   }
 }

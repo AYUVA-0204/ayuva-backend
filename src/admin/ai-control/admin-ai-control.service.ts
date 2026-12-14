@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AiSurfaceConfig, AiSurfaceConfigDocument } from './schemas/ai-surface-config.schema';
@@ -14,6 +14,13 @@ import { nextPatchVersion } from './surface-versions.util';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { AppNotificationsService } from '../../notifications/app-notifications.service';
+import { AssistantService } from '../../ai/assistant/assistant.service';
+import {
+  APP_KNOWLEDGE_GUIDE,
+  DEFAULT_ASSISTANT_TONE,
+  DEFAULT_TONE_PRESET,
+  TONE_PRESETS,
+} from '../../ai/assistant/app-knowledge';
 
 export interface AvailableModel {
   id: string;
@@ -35,6 +42,8 @@ const PROMPT_FIELDS = [
   'model',
   'temperature',
   'systemPrompt',
+  'tone',
+  'tonePreset',
   'safetyGuards',
   'fallbackResponses',
 ] as const;
@@ -76,12 +85,35 @@ export class AdminAiControlService {
     private readonly versionModel: Model<AiSurfaceVersionDocument>,
     private readonly auditLogService: AuditLogService,
     private readonly notifications: AppNotificationsService,
+    @Optional()
+    private readonly assistantService?: AssistantService,
   ) {}
 
   async getSurfaces(): Promise<AiSurfaceConfig[]> {
+    const assistantSurface = {
+      surfaceKey: 'assistant',
+      displayName: 'Ask AYUVA — In-App Help & Navigation Agent',
+      model: 'claude-sonnet-4-20250514',
+      temperature: 0.25,
+      version: 'v2.2.0',
+      isActive: true,
+      tonePreset: DEFAULT_TONE_PRESET,
+      tone: DEFAULT_ASSISTANT_TONE,
+      systemPrompt: `You are Ask AYUVA, the in-app healthcare organizer and navigation assistant inside the Ayuva mobile APK. Help users operate every part of Ayuva cleanly.\n\n${APP_KNOWLEDGE_GUIDE}`,
+      safetyGuards: [
+        'Strict Boundary: Never diagnose conditions or suggest medicines/dosages',
+        'Answer app-operation questions even when paired with symptom mentions (Health Passport, Emergency ID, Explore, Journey)',
+        'Always advise consulting a qualified healthcare professional for clinical questions',
+      ],
+      fallbackResponses: [
+        'I can guide you through Explore (doctors & tests), Records / Health Passport (custom folders & sharing), your Emergency Health ID on Profile, Medications, and Care Journey.',
+      ],
+    };
+
     let list = await this.surfaceModel.find().exec();
     if (list.length === 0) {
       const defaultSurfaces = [
+        assistantSurface,
         {
           surfaceKey: 'symptom_triage',
           displayName: 'Symptom Triage & Care Navigator',
@@ -89,6 +121,8 @@ export class AdminAiControlService {
           temperature: 0.2,
           version: 'v2.1.4',
           isActive: true,
+          tonePreset: 'simple_calm',
+          tone: 'Calm, structured, reassuring triage tone; never alarmist or diagnostic.',
           systemPrompt: `You are Ayuva Clinical Assistant. You provide assistive triage navigation, clarify user symptoms, and suggest relevant medical specialties. You NEVER issue final diagnostic pronouncements. Always preserve clinical uncertainty and advise consultation with a licensed physician for acute or concerning symptoms.`,
           safetyGuards: ['Strict Boundary: No definitive diagnosis', 'Red flag escalation for chest pain / acute dyspnea', 'Explicit disclaimer on all triage summaries'],
           fallbackResponses: ['If symptoms worsen suddenly, please proceed immediately to your nearest emergency department.'],
@@ -100,6 +134,8 @@ export class AdminAiControlService {
           temperature: 0.1,
           version: 'v2.1.4',
           isActive: true,
+          tonePreset: 'warm_concise',
+          tone: 'Helpful, transparent, price-clear booking guide.',
           systemPrompt: `You are Ayuva Appointment Co-Pilot. Search verified doctors, hospital clinics, and available appointment slots based on user specialty and location preferences. Provide transparent pricing and slot availability without booking without explicit user confirmation.`,
           safetyGuards: ['Explicit user confirmation for slot reservation', 'Preserve doctor consultation fee transparency'],
           fallbackResponses: ['I could not find an exact match for that specific schedule. Would you like to view alternative dates?'],
@@ -111,6 +147,8 @@ export class AdminAiControlService {
           temperature: 0.15,
           version: 'v2.1.4',
           isActive: true,
+          tonePreset: 'simple_calm',
+          tone: 'Reassuring, jargon-free explainer; highlights clinician questions neutrally.',
           systemPrompt: `You explain medical laboratory metrics in plain, reassuring language. Summarize biomarkers (e.g. Hemoglobin, TSH, Lipid levels), identify out-of-range values neutrally, and highlight discussion questions for the patient to ask their doctor.`,
           safetyGuards: ['Always preserve original reference ranges and lab source', 'Never speculate on terminal or malignant diagnoses'],
           fallbackResponses: ['Please share this report with your consulting physician for comprehensive clinical correlation.'],
@@ -122,12 +160,17 @@ export class AdminAiControlService {
           temperature: 0.1,
           version: 'v2.1.4',
           isActive: true,
-          systemPrompt: `You assist patients with tagging, sorting, and organizing uploaded prescriptions, lab PDFs, and medical scans into structured longitudinal health categories.`,
+          tonePreset: 'warm_concise',
+          tone: 'Clear, orderly, privacy-conscious filing guide.',
+          systemPrompt: `You assist patients with tagging, sorting, and organizing uploaded prescriptions, lab PDFs, and medical scans into structured longitudinal health categories and custom Record Vault folders.`,
           safetyGuards: ['Preserve HIPAA & ABDM data privacy boundaries', 'Never disclose records without explicit consent token'],
           fallbackResponses: ['Your record has been filed under your secure health vault.'],
         },
       ];
       await this.surfaceModel.insertMany(defaultSurfaces);
+      list = await this.surfaceModel.find().exec();
+    } else if (!list.some((s) => s.surfaceKey === 'assistant')) {
+      await this.surfaceModel.insertMany([assistantSurface]);
       list = await this.surfaceModel.find().exec();
     }
     return list;
@@ -166,6 +209,9 @@ export class AdminAiControlService {
       surface.version = nextPatchVersion([surface.version, ...history.map((v) => v.version)]);
     }
     await surface.save();
+    if (surfaceKey === 'assistant') {
+      this.assistantService?.invalidateConfigCache();
+    }
 
     if (changed.length > 0) {
       await this.versionModel.create({
@@ -234,11 +280,16 @@ export class AdminAiControlService {
       model: target.model,
       temperature: target.temperature,
       systemPrompt: target.systemPrompt,
+      tone: target.tone ?? '',
+      tonePreset: target.tonePreset ?? DEFAULT_TONE_PRESET,
       safetyGuards: target.safetyGuards,
       fallbackResponses: target.fallbackResponses,
       version: target.version,
     });
     await surface.save();
+    if (surfaceKey === 'assistant') {
+      this.assistantService?.invalidateConfigCache();
+    }
 
     await this.auditLogService.record({
       actorId: actor.id,
@@ -365,8 +416,49 @@ export class AdminAiControlService {
       model: surface.model,
       temperature: surface.temperature,
       systemPrompt: surface.systemPrompt,
+      tone: surface.tone ?? '',
+      tonePreset: surface.tonePreset ?? DEFAULT_TONE_PRESET,
       safetyGuards: [...(surface.safetyGuards ?? [])],
       fallbackResponses: [...(surface.fallbackResponses ?? [])],
+    };
+  }
+
+  getTonePresets() {
+    return TONE_PRESETS;
+  }
+
+  async testSurfaceTone(
+    surfaceKey: string,
+    dto: {
+      sampleMessage: string;
+      tone?: string;
+      tonePreset?: string;
+      systemPrompt?: string;
+      temperature?: number;
+    },
+  ) {
+    const surface = await this.getSurfaceOrThrow(surfaceKey);
+    if (surfaceKey === 'assistant' && this.assistantService) {
+      return this.assistantService.previewTone({
+        sampleMessage: dto.sampleMessage,
+        tone: dto.tone ?? surface.tone,
+        tonePreset: dto.tonePreset ?? surface.tonePreset,
+        systemPrompt: dto.systemPrompt ?? surface.systemPrompt,
+        temperature: dto.temperature ?? surface.temperature,
+      });
+    }
+    const presetId = dto.tonePreset ?? surface.tonePreset ?? DEFAULT_TONE_PRESET;
+    const preset = TONE_PRESETS.find((p) => p.id === presetId) ?? TONE_PRESETS[0];
+    return {
+      sampleMessage: dto.sampleMessage,
+      reply: `[${surface.displayName} · ${preset.label}] Preview configured with temperature ${dto.temperature ?? surface.temperature}: ${dto.tone || preset.instruction}`,
+      scope: 'organizational',
+      source: 'config_preview',
+      tonePreset: preset.id,
+      toneLabel: preset.label,
+      activeToneInstruction: dto.tone || preset.instruction,
+      version: surface.version,
+      safetyGuards: surface.safetyGuards ?? [],
     };
   }
 
@@ -394,6 +486,14 @@ export class AdminAiControlService {
 
   async getAvailableModels(): Promise<AvailableModel[]> {
     return [
+      {
+        id: 'claude-sonnet-4-20250514',
+        name: 'Claude Sonnet 4',
+        description: 'Conversational App Concierge & Safety Guarded Reasoning',
+        maxTokens: 200000,
+        supportsTools: true,
+        category: 'reasoning',
+      },
       {
         id: 'gemini-1.5-pro',
         name: 'Gemini 1.5 Pro',

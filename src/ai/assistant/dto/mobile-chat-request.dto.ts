@@ -21,4 +21,9 @@ export class MobileChatRequestDto {
   @IsOptional()
   @IsString()
   contextId?: string;
+
+  @ApiPropertyOptional({ example: 'warm_concise' })
+  @IsOptional()
+  @IsString()
+  tonePreset?: string;
 }

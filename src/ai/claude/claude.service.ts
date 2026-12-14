@@ -5,6 +5,7 @@ export interface ClaudeJsonRequest {
   system: string;
   user: string;
   maxTokens?: number;
+  temperature?: number;
 }
 
 /**
@@ -23,7 +24,7 @@ export class ClaudeService {
     this.client = apiKey
       ? new Anthropic({ apiKey, timeout: 20_000, maxRetries: 1 })
       : null;
-    this.model = process.env.ANTHROPIC_MODEL?.trim() || 'claude-sonnet-5-5';
+    this.model = process.env.ANTHROPIC_MODEL?.trim() || 'claude-sonnet-4-20250514';
   }
 
   isEnabled(): boolean {
@@ -37,6 +38,7 @@ export class ClaudeService {
       const res = await this.client.messages.create({
         model: this.model,
         max_tokens: req.maxTokens ?? 600,
+        ...(typeof req.temperature === 'number' ? { temperature: req.temperature } : {}),
         system: `${req.system}\n\nRespond with a single JSON object only. No prose, no code fences.`,
         messages: [{ role: 'user', content: req.user }],
       });

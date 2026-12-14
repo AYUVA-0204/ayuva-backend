@@ -9,6 +9,7 @@ import { AdminAiControlService } from './admin-ai-control.service';
 import { AdminAiControlController } from './admin-ai-control.controller';
 import { AuditLogModule } from '../../audit-log/audit-log.module';
 import { NotificationsModule } from '../../notifications/notifications.module';
+import { AssistantModule } from '../../ai/assistant/assistant.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { NotificationsModule } from '../../notifications/notifications.module';
     ]),
     AuditLogModule,
     NotificationsModule,
+    AssistantModule,
   ],
   controllers: [AdminAiControlController],
   providers: [AdminAiControlService],

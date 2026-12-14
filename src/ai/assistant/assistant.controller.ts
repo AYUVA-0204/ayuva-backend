@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiCreatedResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { ConsentGuard } from '../../auth/guards/consent.guard';
@@ -10,8 +10,6 @@ import { MobileChatRequestDto } from './dto/mobile-chat-request.dto';
 import { ChatResponseDto } from './dto/chat-response.dto';
 import { MobileChatResponseDto } from './dto/mobile-chat-response.dto';
 
-// MOCK implementation (TRD §6, docs/AI_INTEGRATION_CONTRACT.md) — the real
-// conversational model is owned by a separate team.
 @ApiTags('AI - Conversational Assistant')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, ConsentGuard)
@@ -19,24 +17,31 @@ import { MobileChatResponseDto } from './dto/mobile-chat-response.dto';
 export class AssistantController {
   constructor(private readonly assistantService: AssistantService) {}
 
+  @Get('profile')
+  @ApiOperation({
+    summary: 'Inspect current Ask AYUVA agent tone, version, guardrails, and app knowledge scope',
+  })
+  getProfile() {
+    return this.assistantService.getAgentProfile();
+  }
+
   @Post('chat')
   @ApiOperation({
     summary:
-      'Natural-language query scoped to navigation/organization topics (FR-6.1)',
+      'Natural-language query scoped to app help & navigation topics (FR-6.1)',
   })
   @ApiCreatedResponse({ type: ChatResponseDto })
-  chat(
+  async chat(
     @CurrentUser() user: JwtPayload,
     @Body() dto: ChatRequestDto,
   ): Promise<ChatResponseDto> {
-    return this.assistantService.chat(user.sub, dto);
+    const { reply, scope, source, disclaimer } = await this.assistantService.chat(user.sub, dto);
+    return { reply, scope, source, disclaimer };
   }
 }
 
 /**
- * Mobile alias controller — the mobile app calls POST /ai/chat with a different
- * request/response shape. This controller bridges the two without changing either
- * the mobile or the AssistantService internals.
+ * Mobile controller — POST /ai/chat & GET /ai/assistant-profile.
  */
 @ApiTags('AI - Conversational Assistant (Mobile)')
 @ApiBearerAuth()
@@ -45,17 +50,33 @@ export class AssistantController {
 export class MobileAiController {
   constructor(private readonly assistantService: AssistantService) {}
 
+  @Get('assistant-profile')
+  @ApiOperation({
+    summary: 'Inspect current Ask AYUVA tone preset, instruction, guardrails & knowledge scope',
+  })
+  getProfile() {
+    return this.assistantService.getAgentProfile();
+  }
+
   @Post('chat')
   @ApiOperation({
-    summary: 'Mobile chat alias — POST /ai/chat (same service as /assistant/chat)',
+    summary: 'Mobile chat endpoint with screen context, tone support & suggested deep links',
   })
   @ApiCreatedResponse({ type: MobileChatResponseDto })
   async chat(
     @CurrentUser() user: JwtPayload,
     @Body() dto: MobileChatRequestDto,
   ): Promise<MobileChatResponseDto> {
-    const internalDto: ChatRequestDto = { message: dto.text };
-    const result = await this.assistantService.chat(user.sub, internalDto);
+    const result = await this.assistantService.chat(
+      user.sub,
+      { message: dto.text },
+      {
+        context: dto.context,
+        contextLabel: dto.contextLabel,
+        contextId: dto.contextId,
+        tonePreset: dto.tonePreset,
+      },
+    );
     return {
       message: {
         id: `msg_${Date.now()}`,
@@ -63,7 +84,7 @@ export class MobileAiController {
         text: result.reply,
         createdAt: new Date().toISOString(),
       },
-      suggestedActions: [],
+      suggestedActions: result.suggestedActions,
     };
   }
 }

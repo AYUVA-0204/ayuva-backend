@@ -34,6 +34,12 @@ export class AiSurfaceVersion {
   @Prop({ required: true })
   systemPrompt: string;
 
+  @Prop({ default: '' })
+  tone?: string;
+
+  @Prop({ default: 'warm_concise' })
+  tonePreset?: string;
+
   @Prop({ type: [String], default: [] })
   safetyGuards: string[];
 
