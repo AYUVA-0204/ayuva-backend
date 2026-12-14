@@ -98,6 +98,8 @@ export class PartnerProfileService {
         // Prescription signing stays locked until this is 'verified'.
         registration: registrationStateOf(m, ctx.provider),
         phone: m.phone ?? null,
+        // What a consultation with this member costs; null means the organisation's fee.
+        consultationFee: m.consultationFee ?? null,
         dutySchedule: (m.dutySchedule ?? []).map((b) => ({
           day: b.day,
           start: b.start,

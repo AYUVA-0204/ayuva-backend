@@ -605,6 +605,13 @@ export class BillPaymentPartDto {
 /** A bill settled at the billing desk, possibly through several payment methods. */
 export class RecordBillPaymentDto {
   @ApiPropertyOptional() @IsOptional() @IsMongoId() admissionId?: string;
+  @ApiPropertyOptional({
+    description:
+      'An unpaid visit this receipt settles (e.g. the fee taken in Clinical Notes); it is marked paid',
+  })
+  @IsOptional()
+  @IsMongoId()
+  appointmentId?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() patientId?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() memberId?: string;
   @ApiPropertyOptional({

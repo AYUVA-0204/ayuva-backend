@@ -32,6 +32,10 @@ import {
 } from '../clinical/schemas/partner-counter.schema';
 import { User, UserDocument } from '../../core/users/schemas/user.schema';
 import {
+  Appointment,
+  AppointmentDocument,
+} from '../../core/appointments/schemas/appointment.schema';
+import {
   Transaction,
   TransactionDocument,
   TransactionStatus,
@@ -66,6 +70,8 @@ export class PartnerBillPaymentsService {
     private readonly userModel: Model<UserDocument>,
     @InjectModel(Transaction.name)
     private readonly txModel: Model<TransactionDocument>,
+    @InjectModel(Appointment.name)
+    private readonly appointmentModel: Model<AppointmentDocument>,
     private readonly patients: PartnerPatientsService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
@@ -92,6 +98,9 @@ export class PartnerBillPaymentsService {
       throw new BadRequestException(
         'Link an admission or patient, or enter the patient’s name',
       );
+    const visit = dto.appointmentId
+      ? await this.unpaidVisit(actor, dto.appointmentId, patientId)
+      : null;
 
     const claims = await this.claimsFor(actor, dto, admission);
     const parts: BillPaymentPart[] = dto.parts.map((p) => {
@@ -131,7 +140,10 @@ export class PartnerBillPaymentsService {
     const payment = await this.paymentModel.create({
       receiptNo: await this.newNumber(receivedAt),
       invoiceNo,
-      memberId: dto.memberId && Types.ObjectId.isValid(dto.memberId) ? new Types.ObjectId(dto.memberId) : undefined,
+      memberId:
+        dto.memberId && Types.ObjectId.isValid(dto.memberId)
+          ? new Types.ObjectId(dto.memberId)
+          : undefined,
       providerId: actor.provider._id,
       patientId,
       patientName,
@@ -145,9 +157,37 @@ export class PartnerBillPaymentsService {
     await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
       total: payment.total,
       methods: parts.map((p) => p.method).join(' + '),
+      ...(visit ? { appointmentId: visit.id } : {}),
     });
+    if (visit) {
+      // Paid now, so the desk doesn't take the fee a second time.
+      await this.appointmentModel
+        .updateOne(
+          { _id: visit._id, paymentStatus: { $ne: 'paid' } },
+          { $set: { paymentStatus: 'paid', receiptNo: payment.receiptNo } },
+        )
+        .exec();
+      this.live.publish(actor.provider._id, 'appointments');
+    }
     this.live.publish(actor.provider._id, 'billing');
     return this.row(payment.toObject());
+  }
+
+  /** A visit of this organisation, for this patient, that hasn't been paid yet. */
+  private async unpaidVisit(
+    actor: PartnerActor,
+    appointmentId: string,
+    patientId: Types.ObjectId | undefined,
+  ) {
+    const visit = await this.appointmentModel
+      .findOne({ _id: appointmentId, providerId: actor.provider._id })
+      .exec();
+    if (!visit) throw new NotFoundException('Visit not found');
+    if (!patientId || !visit.patientId.equals(patientId))
+      throw new BadRequestException('That visit is for another patient');
+    if (visit.paymentStatus === 'paid')
+      throw new BadRequestException('This visit is already paid');
+    return visit;
   }
 
   /** Voided receipts stay listed, struck through, but leave every total. */
