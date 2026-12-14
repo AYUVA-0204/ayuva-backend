@@ -174,18 +174,17 @@ const MATRIX: Record<OrgType, Record<StaffRole, Perm[]>> = {
     [StaffRole.PHARMACIST]: [],
   },
   [OrgType.HOSPITAL]: {
-    // Runs the pharmacy store but doesn't read prescriptions (minimum necessary).
+    // Can dispense from the pharmacy and see / log bedside vitals (owner's
+    // decision, 14 Dec 2026), but doesn't write clinical notes, read the
+    // record, triage or work the lab (minimum necessary).
     [StaffRole.ADMIN]: ALL.filter(
       (p) =>
         p !== P.CLINICAL_WRITE &&
         p !== P.RECORDS_VIEW &&
-        p !== P.PHARMACY_DISPENSE &&
         p !== P.ER_TRIAGE &&
         p !== P.LIS_VIEW &&
         p !== P.LIS_MANAGE &&
-        p !== P.LIS_VERIFY &&
-        p !== P.TELEMETRY_VIEW &&
-        p !== P.TELEMETRY_RECORD,
+        p !== P.LIS_VERIFY,
     ),
     [StaffRole.DOCTOR]: [
       P.DASHBOARD,
