@@ -86,6 +86,15 @@ import { PartnerVaultController } from './vault/partner-vault.controller';
 import { VaultNote, VaultNoteSchema } from './vault/schemas/vault-note.schema';
 import { OrderSet, OrderSetSchema } from './vault/schemas/order-set.schema';
 import {
+  CaseLogEntry,
+  CaseLogEntrySchema,
+  CpdActivity,
+  CpdActivitySchema,
+  CpdGoal,
+  CpdGoalSchema,
+} from './vault/schemas/cpd.schema';
+import { PartnerCpdService } from './vault/partner-cpd.service';
+import {
   ResultReview,
   ResultReviewSchema,
 } from './clinical/schemas/result-review.schema';
@@ -393,6 +402,9 @@ import {
       { name: PartnerServicePrice.name, schema: PartnerServicePriceSchema },
       { name: VaultNote.name, schema: VaultNoteSchema },
       { name: OrderSet.name, schema: OrderSetSchema },
+      { name: CpdActivity.name, schema: CpdActivitySchema },
+      { name: CaseLogEntry.name, schema: CaseLogEntrySchema },
+      { name: CpdGoal.name, schema: CpdGoalSchema },
       { name: ResultReview.name, schema: ResultReviewSchema },
       { name: MedicalCertificate.name, schema: MedicalCertificateSchema },
       { name: Teleconsult.name, schema: TeleconsultSchema },
@@ -506,6 +518,7 @@ import {
     PartnerVaultService,
     PartnerOrderSetsService,
     PartnerResultsReviewService,
+    PartnerCpdService,
     PartnerTeleconsultService,
     TeleconsultGateway,
     PartnerPatientsService,

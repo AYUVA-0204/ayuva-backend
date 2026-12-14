@@ -38,6 +38,13 @@ import {
   SaveVaultNoteDto,
 } from './dto/vault.dto';
 import { PartnerOrderSetsService } from './partner-order-sets.service';
+import { PartnerCpdService } from './partner-cpd.service';
+import {
+  SaveCaseLogDto,
+  SaveCpdActivityDto,
+  SaveCpdGoalDto,
+} from './dto/cpd.dto';
+import { sendPdf } from '../hospital/send-pdf';
 import { PartnerVaultService, VAULT_LIMITS } from './partner-vault.service';
 
 function sendDownload(
@@ -67,7 +74,77 @@ export class PartnerVaultController {
   constructor(
     private readonly vault: PartnerVaultService,
     private readonly orderSets: PartnerOrderSetsService,
+    private readonly cpd: PartnerCpdService,
   ) {}
+
+  // ── CPD / CME credits and the case logbook ───────────────────────────────
+  @Get('cpd')
+  @ApiOperation({
+    summary: 'My CPD / CME activities, credit target and progress this cycle',
+  })
+  cpdOverview(@PartnerCtx() a: PartnerActor) {
+    return this.cpd.overview(a);
+  }
+
+  @Put('cpd/goal')
+  setCpdGoal(@PartnerCtx() a: PartnerActor, @Body() dto: SaveCpdGoalDto) {
+    return this.cpd.setGoal(a, dto);
+  }
+
+  @Post('cpd/activities')
+  addCpdActivity(
+    @PartnerCtx() a: PartnerActor,
+    @Body() dto: SaveCpdActivityDto,
+  ) {
+    return this.cpd.addActivity(a, dto);
+  }
+
+  @Put('cpd/activities/:id')
+  updateCpdActivity(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SaveCpdActivityDto,
+  ) {
+    return this.cpd.updateActivity(a, id, dto);
+  }
+
+  @Delete('cpd/activities/:id')
+  removeCpdActivity(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.cpd.removeActivity(a, id);
+  }
+
+  @Get('cpd/export.pdf')
+  @ApiOperation({
+    summary: 'CPD statement and de-identified case logbook as a PDF',
+  })
+  async cpdPdf(@PartnerCtx() a: PartnerActor, @Res() res: Response) {
+    sendPdf(res, await this.cpd.exportPdf(a));
+  }
+
+  @Get('cases')
+  @ApiOperation({ summary: 'My de-identified case logbook' })
+  listCases(@PartnerCtx() a: PartnerActor) {
+    return this.cpd.cases(a);
+  }
+
+  @Post('cases')
+  addCase(@PartnerCtx() a: PartnerActor, @Body() dto: SaveCaseLogDto) {
+    return this.cpd.addCase(a, dto);
+  }
+
+  @Put('cases/:id')
+  updateCase(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SaveCaseLogDto,
+  ) {
+    return this.cpd.updateCase(a, id, dto);
+  }
+
+  @Delete('cases/:id')
+  removeCase(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.cpd.removeCase(a, id);
+  }
 
   @Get('order-sets')
   @ApiOperation({
