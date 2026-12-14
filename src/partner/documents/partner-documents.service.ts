@@ -486,7 +486,18 @@ export class PartnerDocumentsService {
     for (const test of result.tests) {
       // A written scan report replaces the empty result boxes.
       if (written && !test.values.some((v) => v.value?.trim())) continue;
+      const sentOut = test.testId
+        ? order.items.find((i) => i.testId.equals(test.testId!))?.outsourced
+        : undefined;
       pdf.heading(test.name, 11);
+      if (sentOut) {
+        pdf.text(
+          `Performed by ${sentOut.labName} (referred out${sentOut.reference ? `, ref. ${sentOut.reference}` : ''}).${sentOut.fileRef ? ' Their report is attached at the end.' : ''}`,
+          { size: 9, gapAfter: 4 },
+        );
+        // Their own pages carry the values; no empty table here.
+        if (!test.values.some((v) => v.value?.trim())) continue;
+      }
       const rowColors: (Rgb | null)[] = test.values.map((v) =>
         v.flag.startsWith('critical')
           ? [0.99, 0.88, 0.86]

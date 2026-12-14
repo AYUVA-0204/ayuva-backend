@@ -701,6 +701,22 @@ export class ReleaseResultDto {
   verificationPassword?: string;
 }
 
+export class SendOutTestDto {
+  @ApiProperty({ example: 'Metropolis Reference Lab' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  labName: string;
+
+  @ApiPropertyOptional({
+    description: "The other lab's accession or docket number",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  reference?: string;
+}
+
 export class ReleasePartialDto {
   @ApiPropertyOptional({
     description:

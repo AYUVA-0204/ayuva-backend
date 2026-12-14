@@ -11,6 +11,21 @@ export enum LabOrderStatus {
   CANCELLED = 'cancelled',
 }
 
+/** A test sent to another laboratory, and the report that came back from it. */
+@Schema({ _id: false })
+export class OutsourcedTest {
+  @Prop({ required: true, trim: true }) labName: string;
+  @Prop({ trim: true }) reference?: string;
+  @Prop({ required: true }) sentAt: Date;
+  @Prop({ required: true }) sentByName: string;
+  @Prop() fileRef?: string;
+  @Prop() fileMime?: string;
+  @Prop() receivedAt?: Date;
+  @Prop() receivedByName?: string;
+}
+export const OutsourcedTestSchema =
+  SchemaFactory.createForClass(OutsourcedTest);
+
 @Schema({ _id: false })
 export class LabOrderItem {
   @Prop({ type: SchemaTypes.ObjectId, ref: 'LabCatalogItem', required: true })
@@ -21,6 +36,7 @@ export class LabOrderItem {
   @Prop({ required: true }) price: number;
   @Prop() sampleType?: string;
   @Prop({ default: 24 }) tatHours: number;
+  @Prop({ type: OutsourcedTestSchema }) outsourced?: OutsourcedTest;
 }
 export const LabOrderItemSchema = SchemaFactory.createForClass(LabOrderItem);
 

@@ -94,6 +94,7 @@ import {
   CpdGoalSchema,
 } from './vault/schemas/cpd.schema';
 import { PartnerCpdService } from './vault/partner-cpd.service';
+import { PartnerLabOutsourceService } from './lab/partner-lab-outsource.service';
 import {
   ResultReview,
   ResultReviewSchema,
@@ -519,6 +520,7 @@ import {
     PartnerOrderSetsService,
     PartnerResultsReviewService,
     PartnerCpdService,
+    PartnerLabOutsourceService,
     PartnerTeleconsultService,
     TeleconsultGateway,
     PartnerPatientsService,

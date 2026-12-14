@@ -41,6 +41,8 @@ import {
   describeCritical,
 } from './partner-lab-critical.service';
 import { PartnerTrendLinksService } from './partner-trend-links.service';
+import { PartnerLabOutsourceService } from './partner-lab-outsource.service';
+import { mergePdf } from '../../common/pdf/merge-pdf';
 import { ReportDispatchService } from '../../notifications/report-delivery/report-dispatch.service';
 import {
   ReleaseResultDto,
@@ -127,6 +129,7 @@ export class PartnerLabResultsService {
     private readonly live: LiveBus,
     private readonly qc: PartnerQcService,
     private readonly inventory: PartnerLabInventoryService,
+    private readonly outsource: PartnerLabOutsourceService,
   ) {}
 
   /** The saved draft/released result, or a blank template built from the catalogue's parameters. */
@@ -415,7 +418,7 @@ export class PartnerLabResultsService {
     ]
       .filter(Boolean)
       .join(' · ');
-    const pdf = this.documents.labReportPdf(
+    const own = this.documents.labReportPdf(
       order,
       result,
       actor.provider,
@@ -423,6 +426,11 @@ export class PartnerLabResultsService {
       await this.documents.brand(actor.provider, result.signatureRef),
       images,
     );
+    // Reports from labs that tests were sent out to follow this lab's pages.
+    const external = await this.outsource.externalParts(order);
+    const pdf = external.length
+      ? await mergePdf([{ buffer: own, mime: 'application/pdf' }, ...external])
+      : own;
     const record = await this.deliver(
       actor,
       order,

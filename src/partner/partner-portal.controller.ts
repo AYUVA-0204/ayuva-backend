@@ -112,6 +112,10 @@ import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
 import { ReorderStockDto } from './hospital/dto/stores.dto';
 import { PartnerDischargeReadinessService } from './hospital/partner-discharge-readiness.service';
+import {
+  MAX_OUTSOURCED_REPORT_BYTES,
+  PartnerLabOutsourceService,
+} from './lab/partner-lab-outsource.service';
 import { LabOrderStatus } from './lab/schemas/lab-order.schema';
 import {
   AdjustStockDto,
@@ -129,6 +133,7 @@ import {
   PrintLabelsDto,
   ReleaseResultDto,
   ReleasePartialDto,
+  SendOutTestDto,
   RemoveImagingDto,
   SampleBoardQueryDto,
   TrackScanDto,
@@ -909,7 +914,70 @@ export class PartnerLabController {
     private readonly synthesis: PartnerImagingSynthesisService,
     private readonly counter: PartnerLabCounterService,
     private readonly imagingReport: PartnerImagingReportService,
+    private readonly outsource: PartnerLabOutsourceService,
   ) {}
+
+  // ── Outsourced tests (sent to another lab) ───────────────────────────────
+  @Post('orders/:id/items/:testId/send-out')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: 'Mark a test on this order as sent to another lab' })
+  sendOutTest(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @Body() dto: SendOutTestDto,
+  ) {
+    return this.outsource.sendOut(a, id, testId, dto);
+  }
+
+  @Delete('orders/:id/items/:testId/send-out')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  cancelSendOut(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+  ) {
+    return this.outsource.cancelSendOut(a, id, testId);
+  }
+
+  @Post('orders/:id/items/:testId/send-out/report')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      "Attach the other lab's report (PDF, JPEG or PNG); it is added to the end of the final report",
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_OUTSOURCED_REPORT_BYTES, files: 1 },
+    }),
+  )
+  attachOutsourcedReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.outsource.attachReport(a, id, testId, file);
+  }
+
+  @Get('orders/:id/items/:testId/send-out/report')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  async outsourcedReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @Res() res: Response,
+  ) {
+    const f = await this.outsource.readReport(a, id, testId);
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(f.buffer);
+  }
 
   @Get('orders/:id/imaging-report')
   @RequirePerm(Perm.LAB_ORDERS_VIEW)

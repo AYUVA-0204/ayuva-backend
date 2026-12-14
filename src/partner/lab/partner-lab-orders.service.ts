@@ -1551,6 +1551,16 @@ export class PartnerLabOrdersService {
         price: i.price,
         sampleType: i.sampleType ?? null,
         tatHours: i.tatHours,
+        outsourced: i.outsourced
+          ? {
+              labName: i.outsourced.labName,
+              reference: i.outsourced.reference ?? null,
+              sentAt: i.outsourced.sentAt.toISOString(),
+              sentByName: i.outsourced.sentByName,
+              receivedAt: i.outsourced.receivedAt?.toISOString() ?? null,
+              hasReport: !!i.outsourced.fileRef,
+            }
+          : null,
       })),
       subtotal: o.subtotal ?? o.items.reduce((s, i) => s + i.price, 0),
       discountType: o.discountType ?? null,
