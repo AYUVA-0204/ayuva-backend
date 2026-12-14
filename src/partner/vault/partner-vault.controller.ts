@@ -32,7 +32,12 @@ import {
 } from '../rbac/partner-perm.guard';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
-import { ResearchQueryDto, SaveVaultNoteDto } from './dto/vault.dto';
+import {
+  ResearchQueryDto,
+  SaveOrderSetDto,
+  SaveVaultNoteDto,
+} from './dto/vault.dto';
+import { PartnerOrderSetsService } from './partner-order-sets.service';
 import { PartnerVaultService, VAULT_LIMITS } from './partner-vault.service';
 
 function sendDownload(
@@ -59,7 +64,38 @@ function sendDownload(
 @RequirePerm(Perm.CLINICAL_WRITE)
 @Controller('partner/vault')
 export class PartnerVaultController {
-  constructor(private readonly vault: PartnerVaultService) {}
+  constructor(
+    private readonly vault: PartnerVaultService,
+    private readonly orderSets: PartnerOrderSetsService,
+  ) {}
+
+  @Get('order-sets')
+  @ApiOperation({
+    summary:
+      'My order sets (Rx protocols): diagnosis, medicines, investigations and advice',
+  })
+  listOrderSets(@PartnerCtx() a: PartnerActor) {
+    return this.orderSets.list(a);
+  }
+
+  @Post('order-sets')
+  createOrderSet(@PartnerCtx() a: PartnerActor, @Body() dto: SaveOrderSetDto) {
+    return this.orderSets.create(a, dto);
+  }
+
+  @Put('order-sets/:id')
+  updateOrderSet(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SaveOrderSetDto,
+  ) {
+    return this.orderSets.update(a, id, dto);
+  }
+
+  @Delete('order-sets/:id')
+  deleteOrderSet(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.orderSets.remove(a, id);
+  }
 
   @Get('notes')
   notes(

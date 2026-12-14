@@ -11,6 +11,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { RxItemDto } from '../../clinical/dto/clinical.dto';
 
 export class VaultCitationDto {
   @IsOptional() @IsString() @MaxLength(500) title?: string;
@@ -86,4 +87,63 @@ export class ResearchQueryDto {
   @IsString()
   @MaxLength(200)
   cursor?: string;
+}
+
+export class OrderSetDiagnosisDto {
+  @ApiProperty({ example: '1D2Z' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(20)
+  icd11: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  snomed?: string;
+
+  @ApiProperty({ example: 'Viral fever' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  display: string;
+}
+
+/** An order set: diagnosis, medicines, investigations and advice for one click. */
+export class SaveOrderSetDto {
+  @ApiProperty({ example: 'Viral fever' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  name: string;
+
+  @ApiPropertyOptional({ type: [OrderSetDiagnosisDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => OrderSetDiagnosisDto)
+  diagnoses?: OrderSetDiagnosisDto[];
+
+  @ApiPropertyOptional({ type: [RxItemDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => RxItemDto)
+  medicines?: RxItemDto[];
+
+  @ApiPropertyOptional({ type: [String], example: ['CBC', 'Dengue NS1'] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @IsString({ each: true })
+  @MaxLength(120, { each: true })
+  investigations?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  advice?: string;
 }
