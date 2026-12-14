@@ -1058,7 +1058,16 @@ export class PartnerWardsService {
       })),
       admittedByName: a.admittedByName ?? null,
       // The latest insurance claim: tells the discharge desk if the patient is cleared.
-      insurance,
+      // Picked field by field so claim amounts never reach ward staff.
+      insurance: insurance
+        ? {
+            claimNo: insurance.claimNo,
+            status: insurance.status,
+            claimType: insurance.claimType,
+            payer: insurance.payer,
+            cleared: insurance.cleared,
+          }
+        : null,
     };
   }
 }

@@ -328,13 +328,18 @@ export class PartnerClaimsService {
         claimType: string;
         payer: string;
         cleared: boolean;
+        // For the discharge co-pay sum only; callers that answer ward staff leave these out.
+        amountApproved: number | null;
+        amountSettled: number | null;
       }
     >();
     if (!admissionIds.length) return latest;
     const rows = await this.claimModel
       .find({ providerId, admissionId: { $in: admissionIds } })
       .sort({ createdAt: -1 })
-      .select('admissionId claimNo status claimType payer tpaName')
+      .select(
+        'admissionId claimNo status claimType payer tpaName amountApproved amountSettled',
+      )
       .lean()
       .exec();
     for (const c of rows) {
@@ -346,6 +351,8 @@ export class PartnerClaimsService {
         claimType: c.claimType,
         payer: c.tpaName || c.payer,
         cleared: DISCHARGE_CLEARED.includes(c.status),
+        amountApproved: c.amountApproved ?? null,
+        amountSettled: c.amountSettled ?? null,
       });
     }
     return latest;
