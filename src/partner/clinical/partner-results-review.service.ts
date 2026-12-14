@@ -116,7 +116,7 @@ export class PartnerResultsReviewService {
 
     const items: ResultToReview[] = [
       ...samples.map((s) => ({
-        key: `lis:${s.id as string}`,
+        key: `lis:${s.id}`,
         source: 'hospital_lab' as const,
         ref: s.accessionNo,
         patientId: s.patientId?.toString() ?? null,
@@ -128,12 +128,12 @@ export class PartnerResultsReviewService {
         abnormal: [],
       })),
       ...orders.map((o) => {
-        const r = resultByOrder.get(o.id as string);
+        const r = resultByOrder.get(o.id);
         const values = (r?.tests ?? []).flatMap((t) =>
           t.values.filter((v) => FLAG_WORD[v.flag]),
         );
         return {
-          key: `lab:${o.id as string}`,
+          key: `lab:${o.id}`,
           source: 'diagnostic_centre' as const,
           ref: o.orderNo,
           patientId: o.patientId.toString(),
