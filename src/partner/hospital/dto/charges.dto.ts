@@ -1,5 +1,9 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -11,6 +15,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import {
   CHARGE_CATEGORIES,
@@ -46,6 +51,17 @@ export class CreateServicePriceDto {
   @Min(0)
   @Max(40)
   taxPct?: number;
+}
+
+/** Several price-list items at once, e.g. from the standard list. */
+export class AddServicePricesDto {
+  @ApiProperty({ type: [CreateServicePriceDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => CreateServicePriceDto)
+  items: CreateServicePriceDto[];
 }
 
 export class UpdateServicePriceDto extends PartialType(CreateServicePriceDto) {

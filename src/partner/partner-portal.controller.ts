@@ -69,6 +69,7 @@ import { PartnerDeskService } from './clinical/partner-desk.service';
 import { PartnerChargesService } from './hospital/partner-charges.service';
 import {
   AddChargeDto,
+  AddServicePricesDto,
   CreateServicePriceDto,
   UpdateServicePriceDto,
   VoidChargeDto,
@@ -1741,6 +1742,22 @@ export class PartnerHospitalController {
   @RequirePerm(Perm.ORG_SETTINGS)
   createPrice(@PartnerCtx() a: PartnerActor, @Body() dto: CreateServicePriceDto) {
     return this.charges.createPrice(a, dto);
+  }
+
+  @Get('service-prices/standard')
+  @RequirePerm(Perm.ORG_SETTINGS)
+  @ApiOperation({
+    summary: 'Common inpatient services with suggested prices, for the admin to review and add',
+  })
+  standardPrices(@PartnerCtx() a: PartnerActor) {
+    return this.charges.standardPrices(a);
+  }
+
+  @Post('service-prices/bulk')
+  @RequirePerm(Perm.ORG_SETTINGS)
+  @ApiOperation({ summary: 'Add several price-list items; names already listed are skipped' })
+  addPrices(@PartnerCtx() a: PartnerActor, @Body() dto: AddServicePricesDto) {
+    return this.charges.addPrices(a, dto.items);
   }
 
   @Patch('service-prices/:id')
