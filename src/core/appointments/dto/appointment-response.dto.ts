@@ -31,4 +31,10 @@ export class AppointmentResponseDto {
       'When the clinic checked the patient in on the day ("Arrived")',
   })
   arrivedAt?: string | null;
+
+  @ApiProperty({
+    enum: ['in_person', 'video'],
+    description: 'In person, or a video consultation',
+  })
+  consultMode: 'in_person' | 'video';
 }

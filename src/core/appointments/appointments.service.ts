@@ -74,6 +74,12 @@ export class AppointmentsService {
     if (!provider) {
       throw new NotFoundException('Provider not found');
     }
+    const video = dto.consultMode === 'video';
+    if (video && !provider.videoConsultEnabled) {
+      throw new BadRequestException(
+        "This provider doesn't offer video consultations — book an in-person visit",
+      );
+    }
 
     // DC-4: atomically flip open -> booked, scoped by a status guard so two
     // concurrent bookings can never both win the same slot.
@@ -100,6 +106,7 @@ export class AppointmentsService {
         providerId: dto.providerId,
         slotId: slot.id,
         ...(dto.reason && { reason: dto.reason }),
+        ...(dto.consultMode && { consultMode: dto.consultMode }),
         // Partners who require approval get a REQUESTED booking to accept/reject (Partner Portal P05).
         status: provider.requiresApproval
           ? AppointmentStatus.REQUESTED
@@ -117,8 +124,8 @@ export class AppointmentsService {
           ? 'New booking request'
           : 'New patient booking',
         provider.requiresApproval
-          ? `{patient} requested ${this.describeSlot(slot)} — accept or decline it in Appointments.`
-          : `{patient} booked ${this.describeSlot(slot)}.`,
+          ? `{patient} requested ${video ? 'a video consultation on ' : ''}${this.describeSlot(slot)} — accept or decline it in Appointments.`
+          : `{patient} booked ${video ? 'a video consultation on ' : ''}${this.describeSlot(slot)}.`,
       );
       return this.toResponse(appointment, provider, slot);
     } catch (err) {
@@ -559,6 +566,7 @@ export class AppointmentsService {
       status: appointment.status,
       reminderEnabled: appointment.reminderEnabled,
       arrivedAt: appointment.arrivedAt?.toISOString() ?? null,
+      consultMode: appointment.consultMode ?? 'in_person',
     };
   }
 }

@@ -79,6 +79,7 @@ import { PartnerTeleconsultService } from './teleconsult/partner-teleconsult.ser
 import { TeleconsultGateway } from './teleconsult/teleconsult.gateway';
 import {
   PartnerTeleconsultController,
+  PatientVideoCallController,
   PublicTeleconsultController,
 } from './teleconsult/partner-teleconsult.controller';
 import { Teleconsult, TeleconsultSchema } from './teleconsult/schemas/teleconsult.schema';
@@ -462,6 +463,7 @@ import {
     PartnerRxPadController,
     PartnerVaultController,
     PartnerTeleconsultController,
+    PatientVideoCallController,
     PublicTeleconsultController,
     PartnerClinicalController,
     PartnerReferralsController,

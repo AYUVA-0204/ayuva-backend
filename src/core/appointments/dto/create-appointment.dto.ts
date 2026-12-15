@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsMongoId, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsMongoId,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateAppointmentDto {
   @ApiProperty({
@@ -17,4 +23,13 @@ export class CreateAppointmentDto {
   @IsString()
   @MaxLength(120)
   reason?: string;
+
+  @ApiPropertyOptional({
+    enum: ['in_person', 'video'],
+    description:
+      'In person (the default) or a video consultation; video only with a provider that offers it',
+  })
+  @IsOptional()
+  @IsIn(['in_person', 'video'])
+  consultMode?: 'in_person' | 'video';
 }

@@ -391,6 +391,40 @@ export class PartnerTeleconsultService {
     return this.view(await this.own(actor, id));
   }
 
+  /**
+   * The patient's own join link for a video visit, once the doctor has opened
+   * the room with them. The app opens it in the phone's browser.
+   */
+  async patientJoinLink(userId: string, appointmentId: string) {
+    const patientId = new Types.ObjectId(userId);
+    const appointment = Types.ObjectId.isValid(appointmentId)
+      ? await this.appointmentModel
+          .findOne({ _id: appointmentId, patientId })
+          .select('providerId')
+          .lean()
+          .exec()
+      : null;
+    if (!appointment) throw new NotFoundException('Appointment not found');
+    const call = await this.callModel
+      .findOne({
+        providerId: appointment.providerId,
+        patientId,
+        status: { $ne: TeleconsultStatus.ENDED },
+        expiresAt: { $gt: new Date() },
+      })
+      .sort({ createdAt: -1 })
+      .exec();
+    if (!call)
+      throw new NotFoundException(
+        "The doctor hasn't opened the video room yet. You'll get a notification when they call.",
+      );
+    const token = this.sign(call, 'patient', call.patientName);
+    return {
+      url: `${this.config.get<string>('frontend.url') ?? ''}/call/${token}`,
+      expiresAt: call.expiresAt.toISOString(),
+    };
+  }
+
   /** What the patient's or family member's join page shows; the link itself is the credential. */
   async publicInfo(token: string) {
     const claims = this.verify(token);

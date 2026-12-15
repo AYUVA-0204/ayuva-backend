@@ -20,6 +20,9 @@ import {
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { ConsentGuard } from '../../auth/guards/consent.guard';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../core/users/schemas/user.schema';
@@ -92,6 +95,25 @@ export class PartnerTeleconsultController {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(f.buffer);
+  }
+}
+
+/** A patient's video visit in the app: the link to join, once the doctor has opened the room. */
+@ApiTags('Appointments')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, ConsentGuard, RolesGuard)
+@Roles(UserRole.PATIENT)
+@Controller('appointments')
+export class PatientVideoCallController {
+  constructor(private readonly calls: PartnerTeleconsultService) {}
+
+  @Get(':id/video-call')
+  @ApiOperation({
+    summary:
+      "The patient's link to join a video consultation, once the doctor has opened the room (404 until then)",
+  })
+  link(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
+    return this.calls.patientJoinLink(user.sub, id);
   }
 }
 
