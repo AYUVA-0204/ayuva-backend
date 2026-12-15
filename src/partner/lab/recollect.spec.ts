@@ -36,6 +36,7 @@ function setup(status: LabOrderStatus) {
     nil,
     nil,
     live as never,
+    nil,
   );
   jest.spyOn(service, 'load').mockResolvedValue(order as never);
   jest.spyOn(service, 'toResponse').mockReturnValue({} as never);

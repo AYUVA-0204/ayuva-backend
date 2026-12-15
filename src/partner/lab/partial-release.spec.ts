@@ -52,6 +52,7 @@ function setup(tests: ReturnType<typeof test>[], imaging = false) {
     { publish: jest.fn() } as never,
     nil,
     nil,
+    nil,
   );
   jest
     .spyOn(service as unknown as { qcHold: () => Promise<null> }, 'qcHold')
