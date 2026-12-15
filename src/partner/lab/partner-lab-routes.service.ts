@@ -9,7 +9,8 @@ import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { User, UserDocument } from '../../core/users/schemas/user.schema';
 import { PartnerActor } from '../rbac/partner-perm.guard';
-import { dateStart, dayKey } from '../hospital/clock';
+import { dateStart } from '../hospital/clock';
+import { localDate } from '../dashboard-overview';
 import {
   LabOrderDocument,
   LabOrderStatus,
@@ -53,7 +54,7 @@ export class PartnerLabRoutesService {
   ) {}
 
   async day(actor: PartnerActor, date?: string) {
-    const ymd = date ?? dayKey(new Date());
+    const ymd = date ?? localDate(new Date());
     const start = dateStart(ymd);
     const end = new Date(start.getTime() + 86_400_000);
     const providerId = actor.provider._id;
