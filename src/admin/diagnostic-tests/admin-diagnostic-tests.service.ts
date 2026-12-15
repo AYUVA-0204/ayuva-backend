@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, QueryFilter } from 'mongoose';
 import { DiagnosticTest, DiagnosticTestDocument } from '../../core/labs/schemas/diagnostic-test.schema';
@@ -162,6 +162,7 @@ export class AdminDiagnosticTestsService {
   }
 
   async bulkCreate(dtos: CreateDiagnosticTestDto[]): Promise<AdminDiagnosticTestResponseDto[]> {
+    if (!Array.isArray(dtos)) throw new BadRequestException('Send the tests as a list');
     const aliasesByCode = new Map<string, string[]>();
     const claimedBy = new Map<string, string>();
     for (const dto of dtos) {
