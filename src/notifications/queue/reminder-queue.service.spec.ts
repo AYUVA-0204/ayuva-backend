@@ -26,13 +26,11 @@ const MEDICATION_ID = 'med-1';
 const USER_ID = 'user-1';
 
 /** Appointment date/time inputs are local wall-clock values, matching the service. */
+/** The slot's date and time as the app stores them: wall-clock in Asia/Kolkata. */
 function localAppointmentDateTime(value: Date) {
-  const date = [
-    value.getFullYear(),
-    String(value.getMonth() + 1).padStart(2, '0'),
-    String(value.getDate()).padStart(2, '0'),
-  ].join('-');
-  const time = `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
+  const ist = new Date(value.getTime() + 330 * 60_000);
+  const date = ist.toISOString().slice(0, 10);
+  const time = ist.toISOString().slice(11, 16);
   return { date, time };
 }
 
@@ -52,14 +50,14 @@ describe('ReminderQueueService', () => {
       expect(queue.upsertJobScheduler).toHaveBeenCalledTimes(2);
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         medicationReminderJobId(MEDICATION_ID, '08:00'),
-        { pattern: '0 8 * * *' },
+        { pattern: '0 8 * * *', tz: 'Asia/Kolkata' },
         expect.objectContaining({
           data: expect.objectContaining({ scheduleTime: '08:00' }),
         }),
       );
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         medicationReminderJobId(MEDICATION_ID, '20:00'),
-        { pattern: '0 20 * * *' },
+        { pattern: '0 20 * * *', tz: 'Asia/Kolkata' },
         expect.objectContaining({
           data: expect.objectContaining({ scheduleTime: '20:00' }),
         }),
@@ -134,7 +132,7 @@ describe('ReminderQueueService', () => {
       );
       expect(queue.upsertJobScheduler).toHaveBeenCalledWith(
         medicationReminderJobId(MEDICATION_ID, '09:00'),
-        { pattern: '0 9 * * *' },
+        { pattern: '0 9 * * *', tz: 'Asia/Kolkata' },
         expect.anything(),
       );
     });
@@ -181,6 +179,25 @@ describe('ReminderQueueService', () => {
       );
       const [, , opts] = queue.add.mock.calls[0];
       expect(opts.delay).toBeGreaterThan(0);
+    });
+
+    it('reads the slot time in India time, not the server zone', async () => {
+      const { service, queue } = buildService({
+        'reminders.appointmentLeadMinutes': 60,
+      });
+
+      await service.scheduleAppointmentReminder({
+        id: 'appt-ist',
+        userId: USER_ID,
+        providerName: 'Dr. Menon',
+        date: '2099-01-15',
+        time: '10:00',
+      });
+
+      // 10:00 IST is 04:30 UTC; an hour earlier is 03:30 UTC.
+      const [, , opts] = queue.add.mock.calls[0];
+      const expected = Date.parse('2099-01-15T03:30:00Z') - Date.now();
+      expect(Math.abs(opts.delay - expected)).toBeLessThan(5_000);
     });
 
     it('does not schedule when the reminder moment has already passed', async () => {
