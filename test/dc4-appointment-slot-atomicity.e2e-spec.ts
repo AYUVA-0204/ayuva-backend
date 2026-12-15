@@ -54,7 +54,7 @@ describe('DC-4: appointment slot atomicity', () => {
     });
     const slot = await slotModel.create({
       providerId: provider._id,
-      date: new Date('2026-09-01'),
+      date: new Date('2099-09-01'),
       time: '10:00',
       durationMin: 30,
       status: AppointmentSlotStatus.OPEN,
