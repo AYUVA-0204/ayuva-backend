@@ -152,8 +152,12 @@ export class PartnerDischargeReadinessService {
                 ? 'rejected'
                 : 'pending',
         });
+        // Ticked by the doctor ("Mark Doctor Summary Ready"), not by the first
+        // ward round: a round on day 1 doesn't mean the summary is ready.
+        const marked = a.doctorSummaryReady?.at ? a.doctorSummaryReady : null;
+        const roundCount = roundsBy.get(a.id) ?? 0;
         const doctorSummaryDone =
-          (roundsBy.get(a.id) ?? 0) > 0 ||
+          !!marked ||
           (a.homeMedicines?.length ?? 0) > 0 ||
           !!a.dischargeNote?.trim();
         const openRx = a.patientId
@@ -182,9 +186,13 @@ export class PartnerDischargeReadinessService {
               key: 'doctor_summary',
               label: 'Doctor Summary',
               done: doctorSummaryDone,
-              detail: doctorSummaryDone
-                ? 'Ward notes / summary ready'
-                : 'Add ward round or summary note',
+              detail: marked
+                ? `Marked ready by ${marked.byName ?? 'the doctor'}`
+                : doctorSummaryDone
+                  ? 'Discharge note / home medicines ready'
+                  : roundCount > 0
+                    ? `${roundCount} ward round${roundCount === 1 ? '' : 's'} written · doctor to mark ready`
+                    : 'Doctor to write rounds and mark ready',
             },
             {
               key: 'pharmacy_settled',

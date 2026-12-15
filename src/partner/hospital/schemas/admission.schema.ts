@@ -60,6 +60,17 @@ export class HomeMedicine {
 }
 export const HomeMedicineSchema = SchemaFactory.createForClass(HomeMedicine);
 
+/** The doctor's "summary ready" mark: step 1 of the discharge readiness bar. */
+@Schema({ _id: false })
+export class DoctorSummaryReady {
+  @Prop({ required: true }) at: Date;
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerMember' })
+  byMemberId?: Types.ObjectId;
+  @Prop() byName?: string;
+}
+export const DoctorSummaryReadySchema =
+  SchemaFactory.createForClass(DoctorSummaryReady);
+
 export const ADMISSION_TYPES = ['planned', 'emergency', 'mlc'] as const;
 export type AdmissionType = (typeof ADMISSION_TYPES)[number];
 
@@ -152,6 +163,10 @@ export class PartnerAdmission {
 
   @Prop({ default: '' })
   dischargeNote: string;
+
+  // A doctor marked the discharge summary ready; cleared when they take it back.
+  @Prop({ type: DoctorSummaryReadySchema })
+  doctorSummaryReady?: DoctorSummaryReady;
 
   // Medicines to continue at home, added to the patient's app on discharge.
   @Prop({ type: [HomeMedicineSchema], default: [] })

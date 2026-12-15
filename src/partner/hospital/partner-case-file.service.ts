@@ -147,7 +147,38 @@ export class PartnerCaseFileService {
       labs,
       theatre,
       homeMedicines: clinical ? a.homeMedicines : null,
+      summaryReady: this.summaryReadyView(a),
     };
+  }
+
+  /**
+   * A doctor marks the discharge summary ready (step 1 of the discharge
+   * readiness bar), or takes the mark back. Doctors only.
+   */
+  async setSummaryReady(actor: PartnerActor, id: string, ready: boolean) {
+    if (!actor.permissions.includes(Perm.CLINICAL_WRITE))
+      throw new ForbiddenException('Only a doctor can mark the summary ready');
+    const a = await this.loadOpen(actor, id);
+    if (ready === !!a.doctorSummaryReady) return this.summaryReadyView(a);
+    if (ready)
+      a.set('doctorSummaryReady', {
+        at: new Date(),
+        byMemberId: actor.member._id,
+        byName: actor.member.fullName,
+      });
+    else a.set('doctorSummaryReady', undefined);
+    await a.save();
+    await this.record(
+      actor,
+      a,
+      ready ? 'Doctor summary marked ready' : 'Doctor summary mark taken back',
+    );
+    return this.summaryReadyView(a);
+  }
+
+  private summaryReadyView(a: AdmissionDocument) {
+    const s = a.doctorSummaryReady;
+    return s?.at ? { at: s.at, byName: s.byName ?? null } : null;
   }
 
   /** What the patient reacts to: from their record, or what the desk was told about a walk-in. */
