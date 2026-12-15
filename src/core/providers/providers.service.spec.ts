@@ -130,12 +130,29 @@ describe('ProvidersService', () => {
       });
       slotModel.find.mockReturnValue({ sort: sortMock });
 
-      const result = await service.getSlots(VALID_ID, '2026-08-14');
+      const result = await service.getSlots(VALID_ID, '2099-08-14');
 
       expect(result).toEqual([
         expect.objectContaining({ id: 's1', period: 'morning' }),
         expect.objectContaining({ id: 's2', period: 'afternoon' }),
       ]);
+    });
+
+    it('leaves out times that have already passed', async () => {
+      const { service, providerModel, slotModel } = buildService();
+      providerModel.findOne.mockResolvedValue({
+        id: VALID_ID,
+        status: ProviderStatus.ACTIVE,
+      });
+      slotModel.find.mockReturnValue({
+        sort: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { id: 'gone', time: '09:00', durationMin: 30, status: 'open' },
+          ]),
+        }),
+      });
+
+      expect(await service.getSlots(VALID_ID, '2020-01-01')).toEqual([]);
     });
   });
 

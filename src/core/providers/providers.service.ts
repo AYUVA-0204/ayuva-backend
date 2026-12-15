@@ -23,6 +23,7 @@ import {
 import { ProviderResponseDto } from './dto/provider-response.dto';
 import { AppointmentSlotResponseDto } from './dto/appointment-slot-response.dto';
 import { buildSafeRegex } from '../../common/utils/regex.util';
+import { isSlotInPast } from '../../common/utils/slot-time.util';
 import {
   MarketplaceTaxonomy,
   MarketplaceTaxonomyDocument,
@@ -180,7 +181,8 @@ export class ProvidersService {
       .sort({ time: 1 })
       .exec();
 
-    return slots.map((s) => ({
+    // Times that have already gone today can't be booked, so they aren't offered.
+    return slots.filter((s) => !isSlotInPast(dayStart, s.time)).map((s) => ({
       id: s.id,
       date,
       time: s.time,
@@ -203,10 +205,18 @@ export class ProvidersService {
       new Date(Date.parse(`${today}T00:00:00.000Z`) + offset * 86_400_000);
     const [from, to] =
       window === 'today' ? [day(0), day(1)] : window === 'tomorrow' ? [day(1), day(2)] : [day(0), day(7)];
+    const nowTime = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date());
     const ids = await this.slotModel
       .distinct('providerId', {
         status: AppointmentSlotStatus.OPEN,
         date: { $gte: from, $lt: to },
+        // An open slot earlier today has gone: it doesn't make a provider available.
+        $nor: [{ date: day(0), time: { $lt: nowTime } }],
       })
       .exec();
     return ids;
