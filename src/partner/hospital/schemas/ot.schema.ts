@@ -115,6 +115,16 @@ export class OtTimes {
 export const OtTimesSchema = SchemaFactory.createForClass(OtTimes);
 
 @Schema({ _id: false })
+export class OtIntraOp {
+  @Prop({ default: 0 }) eblMl?: number;
+  @Prop({ default: 0 }) ivFluidMl?: number;
+  @Prop({ default: 0 }) urineOutputMl?: number;
+  @Prop({ type: OtTickSchema }) surgicalCount?: OtTick;
+  @Prop({ trim: true }) bloodUnitsNote?: string;
+}
+export const OtIntraOpSchema = SchemaFactory.createForClass(OtIntraOp);
+
+@Schema({ _id: false })
 export class OtPostOp {
   @Prop() procedureDone?: string;
   @Prop() findings?: string;
@@ -193,6 +203,7 @@ export class OtCase {
   @Prop({ type: OtPreOpSchema, default: () => ({}) }) preOp: OtPreOp;
   @Prop({ type: OtSafetySchema, default: () => ({}) }) safety: OtSafety;
   @Prop({ type: OtTimesSchema, default: () => ({}) }) times: OtTimes;
+  @Prop({ type: OtIntraOpSchema, default: () => ({}) }) intraOp?: OtIntraOp;
   @Prop({ type: OtPostOpSchema }) postOp?: OtPostOp;
   @Prop({ type: [OtConsumableEntrySchema], default: [] })
   consumablesUsed: OtConsumableEntry[];

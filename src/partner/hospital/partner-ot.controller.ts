@@ -32,6 +32,7 @@ import {
   OtCasesQueryDto,
   OtChecklistDto,
   OtDoctorShiftDto,
+  OtIntraOpDto,
   OtLogConsumableDto,
   OtPostOpDto,
   OtStageDto,
@@ -185,6 +186,21 @@ export class PartnerOtController {
     @Body() dto: OtTimeDto,
   ) {
     return this.ot.time(a, id, dto);
+  }
+
+  @Post('cases/:id/intra-op')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary:
+      'Update intraoperative blood loss (EBL), fluid balance, urine output, or surgical count verification',
+  })
+  intraOp(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtIntraOpDto,
+  ) {
+    return this.ot.intraOp(a, id, dto);
   }
 
   @Post('cases/:id/post-op')

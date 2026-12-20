@@ -278,6 +278,57 @@ export class OtPostOpDto {
   instructions?: string;
 }
 
+export class OtIntraOpDto {
+  @ApiPropertyOptional({ description: 'Increment/decrement estimated blood loss (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  eblDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set estimated blood loss (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30000)
+  eblMl?: number;
+  @ApiPropertyOptional({ description: 'Increment/decrement IV fluids given (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  ivFluidDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set IV fluids given (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50000)
+  ivFluidMl?: number;
+  @ApiPropertyOptional({ description: 'Increment/decrement urine output (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  urineDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set urine output (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(20000)
+  urineOutputMl?: number;
+  @ApiPropertyOptional({
+    description: 'Scrub nurse surgical count (swabs / needles / instruments) verification',
+  })
+  @IsOptional()
+  @IsBoolean()
+  surgicalCountVerified?: boolean;
+  @ApiPropertyOptional({ description: 'Optional note e.g. 2 Units PRBC ready (Fridge 2)' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  bloodUnitsNote?: string;
+}
+
 export class OtCasesQueryDto {
   @ApiProperty() @IsISO8601() from: string;
   @ApiProperty() @IsISO8601() to: string;

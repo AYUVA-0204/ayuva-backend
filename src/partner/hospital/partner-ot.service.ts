@@ -60,6 +60,7 @@ import {
   OtCasesQueryDto,
   OtChecklistDto,
   OtDoctorShiftDto,
+  OtIntraOpDto,
   OtLogConsumableDto,
   OtPostOpDto,
   OtStageDto,
@@ -719,7 +720,7 @@ export class PartnerOtService {
       change: `stage_${to}`,
       from,
     });
-    return this.toResponse(c);
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   async checklist(actor: PartnerActor, id: string, dto: OtChecklistDto) {
@@ -778,7 +779,7 @@ export class PartnerOtService {
         change: 'checklist',
         items: changed,
       });
-    return this.toResponse(c);
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   async time(actor: PartnerActor, id: string, dto: OtTimeDto) {
@@ -823,7 +824,70 @@ export class PartnerOtService {
     await this.record(actor, 'OtCase', c.id, c.caseNo, {
       change: `time_${dto.field}`,
     });
-    return this.toResponse(c);
+    return this.toResponse(c, await this.caseContext(actor, c));
+  }
+
+  async intraOp(actor: PartnerActor, id: string, dto: OtIntraOpDto) {
+    const c = await this.load(actor, id);
+    const intraOp = { ...(c.intraOp ?? {}) };
+    const changed: string[] = [];
+
+    if (dto.eblMl !== undefined) {
+      intraOp.eblMl = Math.max(0, Math.min(30000, dto.eblMl));
+      changed.push(`ebl=${intraOp.eblMl}`);
+    } else if (dto.eblDeltaMl !== undefined) {
+      intraOp.eblMl = Math.max(
+        0,
+        Math.min(30000, (intraOp.eblMl ?? 0) + dto.eblDeltaMl),
+      );
+      changed.push(`ebl=${intraOp.eblMl}`);
+    }
+
+    if (dto.ivFluidMl !== undefined) {
+      intraOp.ivFluidMl = Math.max(0, Math.min(50000, dto.ivFluidMl));
+      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
+    } else if (dto.ivFluidDeltaMl !== undefined) {
+      intraOp.ivFluidMl = Math.max(
+        0,
+        Math.min(50000, (intraOp.ivFluidMl ?? 0) + dto.ivFluidDeltaMl),
+      );
+      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
+    }
+
+    if (dto.urineOutputMl !== undefined) {
+      intraOp.urineOutputMl = Math.max(0, Math.min(20000, dto.urineOutputMl));
+      changed.push(`urine=${intraOp.urineOutputMl}`);
+    } else if (dto.urineDeltaMl !== undefined) {
+      intraOp.urineOutputMl = Math.max(
+        0,
+        Math.min(20000, (intraOp.urineOutputMl ?? 0) + dto.urineDeltaMl),
+      );
+      changed.push(`urine=${intraOp.urineOutputMl}`);
+    }
+
+    if (dto.surgicalCountVerified === true) {
+      intraOp.surgicalCount = { at: new Date(), byName: actor.member.fullName };
+      changed.push('surgicalCount=verified');
+    } else if (dto.surgicalCountVerified === false) {
+      intraOp.surgicalCount = undefined;
+      changed.push('surgicalCount=pending');
+    }
+
+    if (dto.bloodUnitsNote !== undefined) {
+      intraOp.bloodUnitsNote = dto.bloodUnitsNote || undefined;
+      changed.push('bloodUnitsNote');
+    }
+
+    c.intraOp = intraOp;
+    c.markModified('intraOp');
+    await c.save();
+    if (changed.length) {
+      await this.record(actor, 'OtCase', c.id, c.caseNo, {
+        change: 'intra_op',
+        items: changed,
+      });
+    }
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   async postOp(actor: PartnerActor, id: string, dto: OtPostOpDto) {
@@ -837,7 +901,7 @@ export class PartnerOtService {
     await this.record(actor, 'OtCase', c.id, c.caseNo, {
       change: 'operation_note',
     });
-    return this.toResponse(c);
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -1147,6 +1211,13 @@ export class PartnerOtService {
         surgery: minutes(t.incision, t.closure),
         inTheatre: minutes(t.wheeledIn, t.wheeledOut),
         recovery: minutes(t.recoveryIn, t.recoveryOut),
+      },
+      intraOp: {
+        eblMl: c.intraOp?.eblMl ?? 0,
+        ivFluidMl: c.intraOp?.ivFluidMl ?? 0,
+        urineOutputMl: c.intraOp?.urineOutputMl ?? 0,
+        surgicalCount: tickOut(c.intraOp?.surgicalCount),
+        bloodUnitsNote: c.intraOp?.bloodUnitsNote ?? null,
       },
       postOp: c.postOp
         ? {

@@ -46,6 +46,7 @@ export interface VitalsFrame {
   hr?: number;
   spo2?: number;
   rr?: number;
+  etco2?: number;
   /** ECG samples since the last frame, and their sample rate. */
   ecg?: number[];
   fs?: number;

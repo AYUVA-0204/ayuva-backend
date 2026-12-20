@@ -46,6 +46,7 @@ export class PartnerVital {
   @Prop() hr?: number;
   @Prop() spo2?: number;
   @Prop() rr?: number;
+  @Prop() etco2?: number;
   @Prop() systolic?: number;
   @Prop() diastolic?: number;
   @Prop() tempC?: number;
