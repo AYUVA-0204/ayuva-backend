@@ -647,6 +647,32 @@ export class VoidBillPaymentDto {
   reason: string;
 }
 
+/** Care Pay by QR, step 1: scan the patient's Emergency/Intake QR and email them an OTP. */
+export class StartWalletChargeDto {
+  @ApiProperty({ description: "The patient's Emergency/Intake QR payload, as scanned" })
+  @IsString()
+  @MinLength(5)
+  code: string;
+  @ApiProperty({ example: 450 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(1_000_000)
+  amount: number;
+  @ApiPropertyOptional({ example: 'OPD consultation + pharmacy' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  description?: string;
+}
+
+/** Care Pay by QR, step 2: the patient reads the emailed code back to approve the charge. */
+export class ConfirmWalletChargeDto {
+  @ApiProperty({ description: 'The 6-digit code emailed to the patient' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code' })
+  otp: string;
+}
+
 /** Extra staff for a busy window picked from Busy hours or a shift suggestion. */
 export class AllocateShiftDto {
   @ApiProperty({ description: '0 is Monday' })

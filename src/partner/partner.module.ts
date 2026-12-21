@@ -171,10 +171,15 @@ import {
   PartnerBillPayment,
   PartnerBillPaymentSchema,
 } from './hospital/schemas/bill-payment.schema';
+import {
+  PartnerWalletCharge,
+  PartnerWalletChargeSchema,
+} from './hospital/schemas/wallet-charge.schema';
 import { PartnerWardsService } from './hospital/partner-wards.service';
 import { PartnerClaimsService } from './hospital/partner-claims.service';
 import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
 import { PartnerBillPaymentsService } from './hospital/partner-bill-payments.service';
+import { PartnerWalletPayService } from './hospital/partner-wallet-pay.service';
 import { PartnerCapacityService } from './hospital/partner-capacity.service';
 import {
   StockItem,
@@ -406,6 +411,7 @@ import {
       { name: PartnerAdmission.name, schema: PartnerAdmissionSchema },
       { name: InsuranceClaim.name, schema: InsuranceClaimSchema },
       { name: PartnerBillPayment.name, schema: PartnerBillPaymentSchema },
+      { name: PartnerWalletCharge.name, schema: PartnerWalletChargeSchema },
       { name: PartnerServicePrice.name, schema: PartnerServicePriceSchema },
       { name: VaultNote.name, schema: VaultNoteSchema },
       { name: OrderSet.name, schema: OrderSetSchema },
@@ -555,6 +561,7 @@ import {
     PartnerClaimsService,
     PartnerAnalyticsService,
     PartnerBillPaymentsService,
+    PartnerWalletPayService,
     PartnerCapacityService,
     PartnerStockService,
     PartnerPharmacyService,

@@ -122,4 +122,20 @@ export class MailService {
     `;
     return this.sendMail(to, subject, html);
   }
+
+  async sendWalletChargeOtp(
+    to: string,
+    code: string,
+    amount: number,
+    providerName: string,
+  ): Promise<boolean> {
+    const subject = `Confirm your ₹${amount} Ayuva Care Pay charge`;
+    const html = `
+      <p>${providerName} wants to charge <strong>₹${amount}</strong> to your Ayuva Medical Wallet.</p>
+      <p>Share this code with the billing desk to approve it:</p>
+      <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
+      <p>This code expires in 10 minutes. If you didn't expect this charge, don't share it — it will simply expire.</p>
+    `;
+    return this.sendMail(to, subject, html);
+  }
 }

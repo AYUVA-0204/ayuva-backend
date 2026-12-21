@@ -112,6 +112,9 @@ export enum AuditAction {
   // Billing-desk receipts (split payments).
   PARTNER_PAYMENT_RECORD = 'partner_payment_record',
   PARTNER_PAYMENT_VOID = 'partner_payment_void',
+  // Care Pay by QR: desk scans the patient's QR, emails them an OTP, then debits the wallet.
+  PARTNER_WALLET_CHARGE_REQUEST = 'partner_wallet_charge_request',
+  PARTNER_WALLET_CHARGE_CONFIRM = 'partner_wallet_charge_confirm',
   // Lab sample and result trail: vial barcode scans, result entry and changes,
   // and critical-value call-outs.
   PARTNER_LAB_SAMPLE_SCAN = 'partner_lab_sample_scan',

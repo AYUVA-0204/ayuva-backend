@@ -151,6 +151,7 @@ import { PartnerWardsService } from './hospital/partner-wards.service';
 import { PartnerClaimsService } from './hospital/partner-claims.service';
 import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
 import { PartnerBillPaymentsService } from './hospital/partner-bill-payments.service';
+import { PartnerWalletPayService } from './hospital/partner-wallet-pay.service';
 import { PartnerCapacityService } from './hospital/partner-capacity.service';
 import {
   AddBedsDto,
@@ -162,6 +163,7 @@ import {
   ClaimsQueryDto,
   ClaimStageDto,
   ClaimStatusDto,
+  ConfirmWalletChargeDto,
   CreateClaimDto,
   CreateWardDto,
   DischargeDto,
@@ -170,6 +172,7 @@ import {
   SaveWardLayoutDto,
   SetDietDto,
   SetBedStatusDto,
+  StartWalletChargeDto,
   TransferDto,
   UpdateClaimDto,
   UpdateWardDto,
@@ -1639,6 +1642,7 @@ export class PartnerHospitalController {
     private readonly claims: PartnerClaimsService,
     private readonly analytics: PartnerAnalyticsService,
     private readonly billPayments: PartnerBillPaymentsService,
+    private readonly walletPay: PartnerWalletPayService,
     private readonly claimFiles: PartnerClaimFilesService,
     private readonly linkedPatients: PartnerPatientsService,
     private readonly patientInsurances: InsuranceService,
@@ -2073,5 +2077,33 @@ export class PartnerHospitalController {
     @Body() dto: VoidBillPaymentDto,
   ) {
     return this.billPayments.void(a, id, dto);
+  }
+
+  @Post('billing/wallet-pay/start')
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({
+    summary:
+      "Care Pay by QR, step 1 — scan the patient's Emergency/Intake QR and email them a one-time code to approve the charge",
+  })
+  startWalletCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Body() dto: StartWalletChargeDto,
+  ) {
+    return this.walletPay.start(a, dto);
+  }
+
+  @Post('billing/wallet-pay/:id/confirm')
+  @HttpCode(200)
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({
+    summary:
+      'Care Pay by QR, step 2 — the patient reads the emailed code back to approve the charge, which then debits their Medical Wallet',
+  })
+  confirmWalletCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ConfirmWalletChargeDto,
+  ) {
+    return this.walletPay.confirm(a, id, dto.otp);
   }
 }
