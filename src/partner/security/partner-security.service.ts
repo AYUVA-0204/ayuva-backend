@@ -147,6 +147,10 @@ const ACTION_META: Partial<
     category: 'clinical',
     label: 'Video consultation',
   },
+  [AuditAction.PARTNER_KEY_FRAME]: {
+    category: 'clinical',
+    label: 'Key frame from a scan',
+  },
   [AuditAction.PARTNER_BILL_SHARED]: {
     category: 'operations',
     label: 'Shared a bill or receipt',

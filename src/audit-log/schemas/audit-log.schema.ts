@@ -139,6 +139,8 @@ export enum AuditAction {
   PARTNER_VAULT_TRANSFER = 'partner_vault_transfer',
   // A bill or receipt sent to the patient's app or email, or a link made for it.
   PARTNER_BILL_SHARED = 'partner_bill_shared',
+  // A scan picture saved to, or removed from, a note or a stay.
+  PARTNER_KEY_FRAME = 'partner_key_frame',
   // A video consultation opened or ended (no audio or video is kept).
   PARTNER_TELECONSULT = 'partner_teleconsult',
   FAMILY_PROFILE_UPDATE = 'family_profile_update',

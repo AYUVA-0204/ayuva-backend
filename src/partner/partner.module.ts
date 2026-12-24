@@ -287,6 +287,8 @@ import { TrendLink, TrendLinkSchema } from './lab/schemas/trend-link.schema';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { FamilyAccess, FamilyAccessSchema } from '../core/family/schemas/family-access.schema';
 import { BillLink, BillLinkSchema } from './billshare/bill-link.schema';
+import { PartnerKeyFramesController } from './clinical/partner-key-frames.controller';
+import { PartnerKeyFramesService } from './clinical/partner-key-frames.service';
 import { PartnerBillShareService } from './billshare/partner-bill-share.service';
 import {
   PartnerBillShareController,
@@ -505,6 +507,7 @@ import {
     PublicTrendsController,
     PartnerBillShareController,
     PublicBillsController,
+    PartnerKeyFramesController,
     PublicCertificatesController,
     ScanInvitesController,
     PublicScansController,
@@ -572,6 +575,7 @@ import {
     PartnerStowService,
     PartnerTrendLinksService,
     PartnerBillShareService,
+    PartnerKeyFramesService,
     PartnerImagingSynthesisService,
     PartnerWardsService,
     PartnerClaimsService,

@@ -595,6 +595,7 @@ export class PartnerWardsService {
         admission,
         actor.provider,
         await this.documents.brand(actor.provider),
+        await this.documents.keyFrames(admission.keyFrames),
       );
       const record = await this.documents.deliverToVault({
         patientId: admission.patientId,

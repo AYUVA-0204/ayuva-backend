@@ -522,6 +522,7 @@ export class PartnerChargesService {
       a,
       actor.provider,
       await this.documents.brand(actor.provider),
+      await this.documents.keyFrames(a.keyFrames),
     );
     return { buffer, fileName: `Discharge summary ${a.admissionNo}.pdf` };
   }

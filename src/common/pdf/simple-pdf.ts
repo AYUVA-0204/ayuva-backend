@@ -7,6 +7,8 @@
  * automatic page breaks, plus a footer with page numbers.
  */
 
+import { deflateSync, inflateSync } from 'node:zlib';
+
 export type Rgb = [number, number, number];
 type FontKey = 'regular' | 'bold' | 'italic';
 
@@ -63,6 +65,86 @@ export interface PdfJpeg {
   width: number;
   height: number;
   components: 1 | 3 | 4;
+  /** The pixels are zlib-compressed rows (a converted PNG), not a JPEG file. */
+  flate?: boolean;
+}
+
+/** Above this many pixels a PNG isn't unpacked (a small file can hold a huge picture). */
+const PNG_MAX_PIXELS = 6_000_000;
+
+/**
+ * Reads an 8-bit PNG (grey, RGB or RGBA, as browsers write them) for a PDF.
+ * Transparent parts go black, the background scans are read on. Null if it
+ * isn't one.
+ */
+export function parsePng(data: Buffer): PdfJpeg | null {
+  if (data.length < 45 || data.toString('latin1', 0, 8) !== '\x89PNG\r\n\x1a\n')
+    return null;
+  const width = data.readUInt32BE(16);
+  const height = data.readUInt32BE(20);
+  const channels = ({ 0: 1, 2: 3, 6: 4 } as Record<number, number>)[data[25]];
+  if (
+    data.toString('latin1', 12, 16) !== 'IHDR' ||
+    !width ||
+    !height ||
+    width * height > PNG_MAX_PIXELS ||
+    data[24] !== 8 ||
+    !channels ||
+    data[28] !== 0
+  )
+    return null;
+  const parts: Buffer[] = [];
+  for (let at = 8; at + 12 <= data.length;) {
+    const length = data.readUInt32BE(at);
+    const type = data.toString('latin1', at + 4, at + 8);
+    if (at + 12 + length > data.length || type === 'IEND') break;
+    if (type === 'IDAT') parts.push(data.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  const stride = width * channels;
+  const size = (stride + 1) * height;
+  let raw: Buffer;
+  try {
+    raw = inflateSync(Buffer.concat(parts), { maxOutputLength: size });
+  } catch {
+    return null;
+  }
+  if (raw.length !== size) return null;
+
+  const components = channels === 1 ? 1 : 3;
+  const out = Buffer.alloc(width * height * components);
+  let above: Buffer = Buffer.alloc(stride);
+  let o = 0;
+  for (let y = 0; y < height; y++) {
+    const from = y * (stride + 1);
+    const filter = raw[from];
+    if (filter > 4) return null;
+    const row = raw.subarray(from + 1, from + 1 + stride);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? row[i - channels] : 0;
+      const b = above[i];
+      const c = i >= channels ? above[i - channels] : 0;
+      let add = 0;
+      if (filter === 1) add = a;
+      else if (filter === 2) add = b;
+      else if (filter === 3) add = (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      row[i] = (row[i] + add) & 255;
+    }
+    for (let i = 0; i < stride; i += channels) {
+      const alpha = channels === 4 ? row[i + 3] / 255 : 1;
+      for (let k = 0; k < components; k++)
+        out[o++] = Math.round(row[i + k] * alpha);
+    }
+    above = row;
+  }
+  return { data: deflateSync(out), width, height, components, flate: true };
 }
 
 /** Reads size and colour components from a baseline/progressive JPEG; null if it isn't one. */
@@ -197,7 +279,14 @@ export class PdfBuilder {
     const room = PAGE_W - this.margin - textX - rightW;
     let ty = top - 15;
     this.raw(
-      this.textOp(this.fit(o.title, room, 17, 'bold'), textX, ty, 17, 'bold', accent),
+      this.textOp(
+        this.fit(o.title, room, 17, 'bold'),
+        textX,
+        ty,
+        17,
+        'bold',
+        accent,
+      ),
     );
     // Up to five detail lines: tagline, address, contact, registration, NABL.
     for (const line of (o.lines ?? []).filter(Boolean).slice(0, 5)) {
@@ -724,7 +813,7 @@ export class PdfBuilder {
               : '/DeviceRGB';
         push(
           Buffer.from(
-            `${id} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.data.length} >>\nstream\n`,
+            `${id} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${cs} /BitsPerComponent 8 /Filter /${img.flate ? 'FlateDecode' : 'DCTDecode'} /Length ${img.data.length} >>\nstream\n`,
             'latin1',
           ),
         );

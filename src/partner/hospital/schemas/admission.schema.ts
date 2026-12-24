@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
+import {
+  KeyFrame,
+  KeyFrameSchema,
+} from '../../clinical/schemas/key-frame.schema';
 
 export enum AdmissionStatus {
   ADMITTED = 'admitted',
@@ -165,6 +169,10 @@ export class PartnerAdmission {
 
   @Prop({ type: [AdmissionTransferSchema], default: [] })
   transfers: AdmissionTransfer[];
+
+  /** Scan pictures from the imaging viewer, printed on the discharge summary. */
+  @Prop({ type: [KeyFrameSchema], default: [] })
+  keyFrames: KeyFrame[];
 
   @Prop() admittedByName?: string;
 

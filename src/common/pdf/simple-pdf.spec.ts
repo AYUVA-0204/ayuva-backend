@@ -1,4 +1,5 @@
-import { PdfBuilder, parseJpeg } from './simple-pdf';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { PdfBuilder, parseJpeg, parsePng } from './simple-pdf';
 
 function parse(buf: Buffer) {
   const s = buf.toString('latin1');
@@ -108,5 +109,55 @@ describe('PdfBuilder', () => {
     lines.forEach((l) =>
       expect(b.measure(l, 10, 'regular')).toBeLessThanOrEqual(200),
     );
+  });
+});
+
+describe('parsePng', () => {
+  const chunk = (type: string, body: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length, 0);
+    head.write(type, 4, 'latin1');
+    return Buffer.concat([head, body, Buffer.alloc(4)]);
+  };
+  const png = (w: number, h: number, colour: number, rows: number[]) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr.set([8, colour, 0, 0, 0], 8);
+    return Buffer.concat([
+      Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', deflateSync(Buffer.from(rows))),
+      chunk('IEND', Buffer.alloc(0)),
+    ]);
+  };
+
+  it('undoes every row filter', () => {
+    // Five rows of two grey pixels, 10 then 20, each stored with another filter.
+    const image = parsePng(
+      png(2, 5, 0, [0, 10, 20, 1, 10, 10, 2, 0, 0, 3, 5, 5, 4, 0, 0]),
+    )!;
+    expect(image).toMatchObject({ width: 2, height: 5, components: 1 });
+    expect([...inflateSync(image.data)]).toEqual([
+      10, 20, 10, 20, 10, 20, 10, 20, 10, 20,
+    ]);
+  });
+
+  it('puts transparent pixels on black and embeds as compressed pixels', () => {
+    const image = parsePng(
+      png(2, 1, 6, [0, 200, 100, 50, 255, 200, 100, 50, 0]),
+    )!;
+    expect([...inflateSync(image.data)]).toEqual([200, 100, 50, 0, 0, 0]);
+    const s = new PdfBuilder().image(image).build().toString('latin1');
+    expect(s).toContain('/Filter /FlateDecode');
+    expect(s).not.toContain('/DCTDecode');
+  });
+
+  it('refuses other files, and pictures that unpack to more than they declare', () => {
+    expect(
+      parsePng(Buffer.from('not a picture at all, just some text here!!')),
+    ).toBeNull();
+    expect(parsePng(png(1, 1, 0, new Array<number>(5000).fill(0)))).toBeNull();
+    expect(parsePng(png(50000, 50000, 0, [0, 0]))).toBeNull();
   });
 });

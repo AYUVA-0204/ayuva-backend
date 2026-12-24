@@ -346,6 +346,7 @@ export class PartnerNotesService {
       note,
       actor.provider,
       await this.documents.brand(actor.provider),
+      await this.documents.keyFrames(note.keyFrames),
     );
     const record = await this.documents.deliverToVault({
       patientId: note.patientId,
@@ -375,6 +376,8 @@ export class PartnerNotesService {
   async remove(actor: PartnerActor, id: string) {
     const note = await this.loadOwnDraft(actor, id);
     await note.deleteOne();
+    for (const f of note.keyFrames ?? [])
+      await this.documents.removeFile(f.fileRef);
     this.live.publish(actor.provider._id, 'notes');
     return { id, removed: true };
   }
@@ -384,6 +387,7 @@ export class PartnerNotesService {
       note,
       actor.provider,
       await this.documents.brand(actor.provider),
+      await this.documents.keyFrames(note.keyFrames),
     );
   }
 

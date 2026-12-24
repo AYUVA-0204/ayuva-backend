@@ -24,7 +24,9 @@ import {
   PdfJpeg,
   Rgb,
   parseJpeg,
+  parsePng,
 } from '../../common/pdf/simple-pdf';
+import type { KeyFrame } from '../clinical/schemas/key-frame.schema';
 import {
   PrescriptionDocument,
   PrescriptionStatus,
@@ -116,6 +118,12 @@ const fmtDateTime = (d?: Date | null) =>
  * the in-app notification. The vault is the patient's, so these records are
  * fully under the patient's control afterwards (share, delete, download).
  */
+/** A key frame ready to print. */
+export interface PrintFrame {
+  image: PdfJpeg;
+  caption: string;
+}
+
 /** A picture ready to print on a report. */
 export interface ReportImage {
   jpeg: PdfJpeg;
@@ -169,6 +177,23 @@ export class PartnerDocumentsService {
   /** An encrypted file this service's documents reference (e.g. a signature image). */
   readFile(ref: string): Promise<Buffer> {
     return this.storage.read(ref);
+  }
+
+  /** Key frames ready to print; one that can't be read is left out, not the whole document. */
+  async keyFrames(frames: KeyFrame[] | undefined): Promise<PrintFrame[]> {
+    const out: PrintFrame[] = [];
+    for (const f of frames ?? [])
+      try {
+        const image = parsePng(await this.storage.read(f.fileRef));
+        if (image) out.push({ image, caption: f.caption });
+      } catch (err) {
+        this.logger.warn(`Key frame unreadable: ${String(err)}`);
+      }
+    return out;
+  }
+
+  async removeFile(ref: string): Promise<void> {
+    await this.storage.remove(ref).catch(() => undefined);
   }
 
   async deliverToVault(d: VaultDelivery): Promise<MedicalRecordDocument> {
@@ -360,6 +385,7 @@ export class PartnerDocumentsService {
     note: ConsultationNoteDocument,
     provider: ProviderDocument,
     brand?: DocBrand,
+    frames: PrintFrame[] = [],
   ): Buffer {
     const s = note.sections;
     const pdf = this.head(
@@ -420,6 +446,7 @@ export class PartnerDocumentsService {
         SKETCH_H,
       );
     }
+    this.printFrames(pdf, frames);
     pdf.signature([note.authorName, `Signed ${fmtDateTime(note.signedAt)}`]);
     return this.foot(pdf, provider)
       .footer(
@@ -579,10 +606,17 @@ export class PartnerDocumentsService {
       .build();
   }
 
+  private printFrames(pdf: PdfBuilder, frames: PrintFrame[]) {
+    if (!frames.length) return;
+    pdf.heading('Key images');
+    for (const f of frames) pdf.image(f.image, f.caption, 220);
+  }
+
   dischargeSummaryPdf(
     a: AdmissionDocument,
     provider: ProviderDocument,
     brand?: DocBrand,
+    frames: PrintFrame[] = [],
   ): Buffer {
     const pdf = this.head(
       new PdfBuilder({ title: `Discharge summary ${a.admissionNo}` }),
@@ -653,6 +687,7 @@ export class PartnerDocumentsService {
           m.instructions ?? '',
         ]),
       );
+    this.printFrames(pdf, frames);
     pdf.signature([
       a.attendingName ?? provider.name,
       `Discharged ${fmtDate(a.dischargedAt)}`,
