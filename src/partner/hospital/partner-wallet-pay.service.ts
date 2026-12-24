@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -144,29 +143,44 @@ export class PartnerWalletPayService {
       );
     }
 
-    const patient = await this.userModel
-      .findById(charge.patientId)
-      .select('medicalWalletBalance')
-      .lean()
-      .exec();
-    if (!patient || (patient.medicalWalletBalance ?? 0) < charge.amount) {
-      charge.status = WalletChargeStatus.EXPIRED;
-      await charge.save();
-      throw new ConflictException(
-        'The patient’s wallet balance has since dropped below this charge — start again',
+    // Claimed first, so one code confirmed twice at once can't take the money twice.
+    const claimed = await this.chargeModel.updateOne(
+      { _id: charge._id, status: WalletChargeStatus.PENDING },
+      {
+        $set: { status: WalletChargeStatus.VERIFIED, verifiedAt: new Date() },
+      },
+    );
+    if (!claimed.modifiedCount)
+      throw new BadRequestException(
+        'This charge was already settled, expired, or cancelled',
       );
-    }
-
-    const payment = await this.billPayments.create(actor, {
-      patientId: charge.patientId.toString(),
-      description: charge.description,
-      parts: [{ method: DeskPaymentMethod.AYUVA_CARE_PAY, amount: charge.amount }],
-    });
-
-    charge.status = WalletChargeStatus.VERIFIED;
-    charge.verifiedAt = new Date();
-    charge.paymentId = new Types.ObjectId(payment.id);
-    await charge.save();
+    const payment = await this.billPayments
+      .create(
+        actor,
+        {
+          patientId: charge.patientId.toString(),
+          description: charge.description,
+          parts: [
+            { method: DeskPaymentMethod.AYUVA_CARE_PAY, amount: charge.amount },
+          ],
+        },
+        { walletApproved: true },
+      )
+      .catch(async (err) => {
+        // No receipt (e.g. the balance has dropped since). The code is used up: the desk starts again.
+        await this.chargeModel.updateOne(
+          { _id: charge._id },
+          {
+            $set: { status: WalletChargeStatus.EXPIRED },
+            $unset: { verifiedAt: '' },
+          },
+        );
+        throw err;
+      });
+    await this.chargeModel.updateOne(
+      { _id: charge._id },
+      { $set: { paymentId: new Types.ObjectId(payment.id) } },
+    );
 
     await this.audit.record({
       actorId: actor.userId,

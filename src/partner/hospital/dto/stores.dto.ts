@@ -387,7 +387,6 @@ const COUNTER_METHODS = [
   DeskPaymentMethod.CASH,
   DeskPaymentMethod.CARD,
   DeskPaymentMethod.UPI,
-  DeskPaymentMethod.AYUVA_CARE_PAY,
 ];
 
 export class DispenseBillDto {

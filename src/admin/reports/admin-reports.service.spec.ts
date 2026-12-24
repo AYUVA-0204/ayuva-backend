@@ -99,6 +99,44 @@ describe('AdminReportsService', () => {
       expect(result.patientName).toBe('Amara Okafor');
       expect(result.processingMethod).toBeNull();
     });
+
+    it.each([
+      [
+        'a summary read from the document',
+        'rules',
+        ReportAiStatus.INTERPRETED,
+        'ai_parsed',
+      ],
+      [
+        'a stored sample as not read yet',
+        undefined,
+        ReportAiStatus.QUEUED,
+        null,
+      ],
+    ])('shows %s', async (_what, source, aiStatus, processingMethod) => {
+      const { service, medicalRecordModel, reportInterpretationModel } =
+        buildService();
+      medicalRecordModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          id: RECORD_ID,
+          patientId: PATIENT_ID,
+          type: MedicalRecordType.LAB_REPORT,
+          uploadedAt: new Date('2026-08-01T00:00:00.000Z'),
+        }),
+      });
+      reportInterpretationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          aiStatus: ReportAiStatus.INTERPRETED,
+          extractionMethod: ExtractionMethod.AI_PARSED,
+          source,
+        }),
+      });
+
+      expect(await service.findOne(RECORD_ID)).toMatchObject({
+        aiStatus,
+        processingMethod,
+      });
+    });
   });
 
   describe('processingMethodOf ("Processing Method" column)', () => {

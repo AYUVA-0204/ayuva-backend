@@ -10,6 +10,7 @@ export enum DeskPaymentMethod {
   CHEQUE = 'cheque',
   INSURANCE = 'insurance',
   CORPORATE = 'corporate',
+  // The patient's Medical Wallet: only with their approval (PartnerWalletPayService), never at a counter.
   AYUVA_CARE_PAY = 'ayuva_care_pay',
 }
 
@@ -108,6 +109,11 @@ export class PartnerBillPayment {
   // Sum of the refunds.
   @Prop({ default: 0, min: 0 })
   refunded: number;
+
+  // Medical Wallet money on this receipt that can still go back: what was really
+  // taken, less what was returned. Care Pay receipts without it never proved a payment.
+  @Prop({ min: 0 })
+  walletHeld?: number;
 
   @Prop({ required: true })
   receivedAt: Date;

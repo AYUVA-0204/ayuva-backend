@@ -485,6 +485,7 @@ describe('RecordsService', () => {
         exec: jest.fn().mockResolvedValue({
           aiStatus: ReportAiStatus.INTERPRETED,
           summaryText: 'Your lipid panel looks normal overall.',
+          source: 'rules',
         }),
       });
 
@@ -494,6 +495,28 @@ describe('RecordsService', () => {
       expect(result.summaryText).toBe(
         'Your lipid panel looks normal overall.',
       );
+    });
+
+    it('never shows a stored sample, which did not come from the document', async () => {
+      const { service, recordModel, reportInterpretationModel } =
+        buildService();
+      recordModel.findOne.mockResolvedValue({
+        id: RECORD_ID,
+        originalFileName: 'lipid-panel.pdf',
+        type: MedicalRecordType.LAB_REPORT,
+        uploadedAt: new Date('2026-08-01T00:00:00.000Z'),
+      });
+      reportInterpretationModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          aiStatus: ReportAiStatus.INTERPRETED,
+          summaryText: 'This blood panel checks how key body systems work.',
+        }),
+      });
+
+      const result = await service.findOne(USER_ID, RECORD_ID);
+
+      expect(result.aiStatus).toBe(ReportAiStatus.QUEUED);
+      expect(result.summaryText).toBeUndefined();
     });
 
     it.each([ReportReleaseStatus.HELD_FOR_REVIEW, ReportReleaseStatus.ESCALATED])(
@@ -510,6 +533,7 @@ describe('RecordsService', () => {
           exec: jest.fn().mockResolvedValue({
             aiStatus: ReportAiStatus.INTERPRETED,
             summaryText: 'Flagged summary',
+            source: 'rules',
             releaseStatus,
           }),
         });

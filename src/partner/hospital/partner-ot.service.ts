@@ -17,9 +17,9 @@ import {
 import { PartnerNotifierService } from '../notify/partner-notifier.service';
 import { PartnerTrigger } from '../notify/partner-triggers';
 import {
-  PatientAllergy,
-  PatientAllergyDocument,
-} from '../clinical/schemas/patient-allergy.schema';
+  listed,
+  PartnerSafetyService,
+} from '../clinical/partner-safety.service';
 import {
   LabOrderDocument,
   PartnerLabOrder,
@@ -126,6 +126,10 @@ interface OtCaseExtra {
   patientId?: string | null;
   bloodGroup?: string | null;
   allergies?: string[];
+  noKnownAllergies?: {
+    recordedByName: string | null;
+    at: string | null;
+  } | null;
   imagingOrderId?: string | null;
 }
 
@@ -157,8 +161,7 @@ export class PartnerOtService {
     private readonly labOrderModel: Model<LabOrderDocument>,
     @InjectModel(HealthProfile.name)
     private readonly profileModel: Model<HealthProfileDocument>,
-    @InjectModel(PatientAllergy.name)
-    private readonly allergyModel: Model<PatientAllergyDocument>,
+    private readonly safety: PartnerSafetyService,
     private readonly stock: PartnerStockService,
     private readonly notifier: PartnerNotifierService,
     private readonly live: LiveBus,
@@ -667,7 +670,7 @@ export class PartnerOtService {
       change: moved ? 'rescheduled' : 'details_updated',
       ...(moved && { room: c.roomName, start: c.start.toISOString() }),
     });
-    return this.toResponse(c);
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   // ── The case's journey ────────────────────────────────────────────────────
@@ -1052,32 +1055,19 @@ export class PartnerOtService {
       : null;
     const pid = c.patientId ?? adm?.patientId ?? null;
     let bloodGroup: string | null = null;
-    const allergies: string[] = [];
+    // What the desk was told on admission, for a patient without an Ayuva account.
+    const allergies = listed(adm?.allergies?.split(/[,;]+/));
+    let noKnownAllergies: OtCaseExtra['noKnownAllergies'] = null;
     let imagingOrderId: string | null = null;
 
-    if (adm?.allergies) {
-      for (const s of adm.allergies.split(/[,;]+/)) {
-        const trimmed = s.trim();
-        if (trimmed) allergies.push(trimmed);
-      }
-    }
     if (pid) {
-      const [profile, recordedAllergies, imagingOrder] = await Promise.all([
+      const [profile, alerts, imagingOrder] = await Promise.all([
         this.profileModel
           .findOne({ userId: pid })
-          .select('bloodGroup allergies')
+          .select('bloodGroup')
           .lean()
           .exec(),
-        this.allergyModel
-          .find({
-            providerId: actor.provider._id,
-            patientId: pid,
-            kind: 'allergy',
-            removedAt: { $exists: false },
-          })
-          .select('substance')
-          .lean()
-          .exec(),
+        this.safety.alertsFor(actor, pid),
         this.labOrderModel
           .findOne({
             patientId: pid,
@@ -1092,13 +1082,12 @@ export class PartnerOtService {
           .lean()
           .exec(),
       ]);
-      bloodGroup = profile?.bloodGroup ?? null;
-      for (const a of profile?.allergies ?? []) {
-        if (a?.trim()) allergies.push(a.trim());
-      }
-      for (const a of recordedAllergies) {
-        if (a.substance?.trim()) allergies.push(a.substance.trim());
-      }
+      bloodGroup = profile?.bloodGroup || null;
+      allergies.push(
+        ...alerts.patientReported,
+        ...alerts.recorded.map((a) => a.substance.trim()).filter(Boolean),
+      );
+      noKnownAllergies = alerts.noKnownAllergies;
       imagingOrderId = imagingOrder?._id?.toString() ?? null;
     }
 
@@ -1106,6 +1095,7 @@ export class PartnerOtService {
       patientId: pid?.toString() ?? null,
       bloodGroup,
       allergies: [...new Set(allergies)],
+      noKnownAllergies: allergies.length ? null : noKnownAllergies,
       imagingOrderId,
     };
   }
@@ -1165,6 +1155,7 @@ export class PartnerOtService {
       patientId: extra?.patientId ?? c.patientId?.toString() ?? null,
       bloodGroup: extra?.bloodGroup ?? null,
       allergies: extra?.allergies ?? [],
+      noKnownAllergies: extra?.noKnownAllergies ?? null,
       imagingOrderId: extra?.imagingOrderId ?? null,
       admissionId: c.admissionId?.toString() ?? null,
       admissionNo: c.admissionNo ?? null,

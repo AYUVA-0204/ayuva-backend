@@ -13,6 +13,7 @@ import {
   ReportInterpretationDocument,
   ReportAiStatus,
   ReportReleaseStatus,
+  isFromDocument,
 } from '../../ai/report-interpreter/schemas/report-interpretation.schema';
 import { User, UserDocument } from '../../core/users/schemas/user.schema';
 import { StorageService } from '../../storage/storage.service';
@@ -138,9 +139,11 @@ export class AdminReportsService {
 
   private toResponse(
     record: MedicalRecordDocument,
-    interpretation?: ReportInterpretationDocument,
+    stored?: ReportInterpretationDocument,
     patient?: UserDocument,
   ): AdminReportResponseDto {
+    // A sample from before AYUVA read the file says nothing about this report.
+    const interpretation = isFromDocument(stored) ? stored : undefined;
     return {
       id: record.id,
       patientId: record.patientId.toString(),

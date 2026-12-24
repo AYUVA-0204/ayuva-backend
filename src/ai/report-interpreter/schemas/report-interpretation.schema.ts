@@ -2,6 +2,7 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 import { MedicalRecord } from '../../../core/records/schemas/medical-record.schema';
 import { Appointment } from '../../../core/appointments/schemas/appointment.schema';
+import { AiSource } from '../../common/ai-source.enum';
 
 export enum HighlightedValueStatus {
   NORMAL = 'normal',
@@ -13,6 +14,8 @@ export enum ReportAiStatus {
   QUEUED = 'queued',
   PROCESSING = 'processing',
   INTERPRETED = 'interpreted',
+  // Read, but there was nothing in it AYUVA can explain (a photo or a scanned copy).
+  UNAVAILABLE = 'unavailable',
 }
 
 /** Whether the patient may see the summary yet. */
@@ -31,13 +34,31 @@ export enum ExtractionMethod {
 }
 
 /**
+ * Whether a summary was worked out from the patient's own document. Those
+ * stored before AYUVA read the file carry no source: their values were samples,
+ * so nobody is shown them and the document is read again when it's opened.
+ */
+export function isFromDocument(
+  interpretation?: Pick<ReportInterpretation, 'source'> | null,
+): boolean {
+  return (
+    interpretation?.source === AiSource.RULES ||
+    interpretation?.source === AiSource.REAL
+  );
+}
+
+/**
  * What the patient may see of an interpretation: a held or escalated summary
  * reads as still processing, with no text, until a reviewer releases it.
  */
 export function patientView(
-  interpretation?: Pick<ReportInterpretation, 'aiStatus' | 'summaryText' | 'releaseStatus'> | null,
+  interpretation?: Pick<
+    ReportInterpretation,
+    'aiStatus' | 'summaryText' | 'releaseStatus' | 'source'
+  > | null,
 ): { aiStatus: ReportAiStatus; summaryText?: string } {
-  if (!interpretation) return { aiStatus: ReportAiStatus.QUEUED };
+  if (!interpretation || !isFromDocument(interpretation))
+    return { aiStatus: ReportAiStatus.QUEUED };
   if ((interpretation.releaseStatus ?? ReportReleaseStatus.RELEASED) !== ReportReleaseStatus.RELEASED) {
     return { aiStatus: ReportAiStatus.PROCESSING };
   }
@@ -51,6 +72,10 @@ export class HighlightedValue {
 
   @Prop({ required: true })
   value: string;
+
+  // As printed beside the value on the same document.
+  @Prop()
+  referenceRange?: string;
 
   @Prop({ type: String, enum: HighlightedValueStatus, required: true })
   status: HighlightedValueStatus;
@@ -121,6 +146,10 @@ export class ReportInterpretation {
 
   @Prop({ type: String, enum: ExtractionMethod, default: ExtractionMethod.AI_PARSED })
   extractionMethod: ExtractionMethod;
+
+  // Where the content came from. Absent on samples from before AYUVA read the file (isFromDocument).
+  @Prop({ type: String, enum: AiSource })
+  source?: AiSource;
 
   // The AI Control Center surface and exact prompt version that generated it.
   @Prop()

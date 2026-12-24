@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -35,6 +39,18 @@ export interface AiReviewer {
 
 const PENDING_REVIEW = [AiReviewStatus.NONE, AiReviewStatus.ASSIGNED];
 
+/**
+ * Report summaries from before AYUVA read the file were samples, not the
+ * patient's results (isFromDocument). They stay in the log as history, but are
+ * no longer waiting for a reviewer and can't be sent to anyone.
+ */
+const SAMPLE_SUMMARY = {
+  service: AiService.REPORT_INTERPRETER,
+  source: AiSource.MOCK,
+};
+const isSampleSummary = (l: Pick<AIInteractionLog, 'service' | 'source'>) =>
+  l.service === SAMPLE_SUMMARY.service && l.source === SAMPLE_SUMMARY.source;
+
 @Injectable()
 export class AdminAiService {
   constructor(
@@ -54,7 +70,10 @@ export class AdminAiService {
     const totalPrompts = logs.length;
     const flaggedCount = logs.filter((l) => l.flagged).length;
     const pendingReviewCount = logs.filter(
-      (l) => l.flagged && PENDING_REVIEW.includes(l.reviewStatus as AiReviewStatus),
+      (l) =>
+        l.flagged &&
+        !isSampleSummary(l) &&
+        PENDING_REVIEW.includes(l.reviewStatus as AiReviewStatus),
     ).length;
     const avgResponseTimeMs = totalPrompts
       ? Math.round(logs.reduce((sum, l) => sum + l.latencyMs, 0) / totalPrompts)
@@ -123,7 +142,7 @@ export class AdminAiService {
 
   async getEscalations(): Promise<AdminAiLogResponseDto[]> {
     const logs = await this.logModel
-      .find({ flagged: true })
+      .find({ flagged: true, $nor: [SAMPLE_SUMMARY] })
       .sort({ createdAt: -1 })
       .exec();
     return this.toResponses(logs);
@@ -155,7 +174,7 @@ export class AdminAiService {
     notes: string | undefined,
     reviewer: AiReviewer,
   ): Promise<AdminAiLogResponseDto> {
-    const log = await this.getFlaggedLogOrThrow(id);
+    const log = await this.getReviewableLogOrThrow(id);
     const now = new Date();
     const interpretation = await this.interpretationFor(log);
     if (interpretation) {
@@ -209,7 +228,7 @@ export class AdminAiService {
     notes: string | undefined,
     reviewer: AiReviewer,
   ): Promise<AdminAiLogResponseDto> {
-    const log = await this.getFlaggedLogOrThrow(id);
+    const log = await this.getReviewableLogOrThrow(id);
     const now = new Date();
     const interpretation = await this.interpretationFor(log);
     if (interpretation) {
@@ -299,6 +318,18 @@ export class AdminAiService {
     const log = await this.logModel.findOne({ _id: id, flagged: true });
     if (!log) {
       throw new NotFoundException('Escalated AI interaction log not found');
+    }
+    return log;
+  }
+
+  private async getReviewableLogOrThrow(
+    id: string,
+  ): Promise<AIInteractionLogDocument> {
+    const log = await this.getFlaggedLogOrThrow(id);
+    if (isSampleSummary(log)) {
+      throw new ConflictException(
+        'This summary was made before AYUVA read the report itself, so its values aren’t the patient’s. The patient can’t see it, and it can’t be sent. A new one is made from the report when they next open Explain.',
+      );
     }
     return log;
   }

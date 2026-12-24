@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -77,7 +78,21 @@ export class PartnerBillPaymentsService {
     private readonly live: LiveBus,
   ) {}
 
-  async create(actor: PartnerActor, dto: RecordBillPaymentDto) {
+  /** `walletApproved`: the patient has just approved this charge with their code. */
+  async create(
+    actor: PartnerActor,
+    dto: RecordBillPaymentDto,
+    { walletApproved = false } = {},
+  ) {
+    const fromWallet = money(
+      dto.parts
+        .filter((p) => p.method === DeskPaymentMethod.AYUVA_CARE_PAY)
+        .reduce((s, p) => s + p.amount, 0),
+    );
+    if (fromWallet > 0 && !walletApproved)
+      throw new BadRequestException(
+        'AYUVA Care Pay can’t be recorded at the desk: the patient has to approve it first. Nothing was taken. Choose another way to pay',
+      );
     let patientId: Types.ObjectId | undefined;
     let patientName = dto.patientName?.trim();
     let admission: AdmissionDocument | null = null;
@@ -114,31 +129,11 @@ export class PartnerBillPaymentsService {
       };
     });
     const receivedAt = new Date();
-    const carePayAmount = money(
-      parts
-        .filter((p) => p.method === DeskPaymentMethod.AYUVA_CARE_PAY)
-        .reduce((s, p) => s + p.amount, 0),
-    );
-    if (carePayAmount > 0 && patientId) {
-      const user = await this.userModel
-        .findById(patientId)
-        .select('medicalWalletBalance')
-        .lean()
-        .exec();
-      const avail = user?.medicalWalletBalance ?? 0;
-      if (avail > 0) {
-        const deduct = money(Math.min(avail, carePayAmount));
-        await this.userModel
-          .updateOne(
-            { _id: patientId, medicalWalletBalance: { $gte: deduct } },
-            { $inc: { medicalWalletBalance: -deduct } },
-          )
-          .exec();
-      }
-    }
     const invoiceNo = await this.nextInvoiceNo(actor.provider._id);
-    const payment = await this.paymentModel.create({
-      receiptNo: await this.newNumber(receivedAt),
+    const receiptNo = await this.newNumber(receivedAt);
+    if (fromWallet > 0) await this.takeFromWallet(patientId, fromWallet);
+    const saving = this.paymentModel.create({
+      receiptNo,
       invoiceNo,
       memberId:
         dto.memberId && Types.ObjectId.isValid(dto.memberId)
@@ -151,8 +146,14 @@ export class PartnerBillPaymentsService {
       description: dto.description?.trim() || undefined,
       parts,
       total: money(parts.reduce((s, p) => s + p.amount, 0)),
+      ...(fromWallet > 0 && { walletHeld: fromWallet }),
       receivedAt,
       recordedByName: actor.member.fullName,
+    });
+    const payment = await saving.catch(async (err) => {
+      // No receipt, so the patient keeps their money.
+      if (fromWallet > 0) await this.addToWallet(patientId, fromWallet);
+      throw err;
     });
     await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
       total: payment.total,
@@ -171,6 +172,31 @@ export class PartnerBillPaymentsService {
     }
     this.live.publish(actor.provider._id, 'billing');
     return this.row(payment.toObject());
+  }
+
+  /** The whole amount or nothing, in one step, so a balance is never spent twice. */
+  private async takeFromWallet(
+    patientId: Types.ObjectId | undefined,
+    amount: number,
+  ) {
+    const taken = patientId
+      ? await this.userModel
+          .updateOne(
+            { _id: patientId, medicalWalletBalance: { $gte: amount } },
+            { $inc: { medicalWalletBalance: -amount } },
+          )
+          .exec()
+      : null;
+    if (!taken?.modifiedCount)
+      throw new ConflictException(
+        `The patient’s Medical Wallet doesn’t hold ₹${amount}. Nothing was taken`,
+      );
+  }
+
+  private addToWallet(patientId: Types.ObjectId | undefined, amount: number) {
+    return this.userModel
+      .updateOne({ _id: patientId }, { $inc: { medicalWalletBalance: amount } })
+      .exec();
   }
 
   /** A visit of this organisation, for this patient, that hasn't been paid yet. */
@@ -205,6 +231,10 @@ export class PartnerBillPaymentsService {
       throw new BadRequestException(
         'Money was already refunded on this receipt. Refund the rest instead',
       );
+    if (payment.walletHeld)
+      throw new BadRequestException(
+        'This was paid from the patient’s Medical Wallet. Refund it to the wallet instead, so they get the money back',
+      );
     payment.voidedAt = new Date();
     payment.voidedByName = actor.member.fullName;
     payment.voidReason = dto.reason.trim();
@@ -217,7 +247,10 @@ export class PartnerBillPaymentsService {
     return this.row(payment.toObject());
   }
 
-  /** Gives money back against a receipt, never more than was taken. */
+  /**
+   * Gives money back against a receipt, never more than was taken; and to the
+   * Medical Wallet, never more than came out of it for this receipt.
+   */
   async refund(
     actor: PartnerActor,
     id: string,
@@ -230,9 +263,10 @@ export class PartnerBillPaymentsService {
   ): Promise<string> {
     const amount = money(r.amount);
     const refundNo = `RFD-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${randomBytes(2).toString('hex').toUpperCase()}`;
-    const destination =
-      r.destination ??
-      (r.method === DeskPaymentMethod.AYUVA_CARE_PAY ? 'wallet' : 'original');
+    const toWallet =
+      r.destination === 'wallet' ||
+      r.method === DeskPaymentMethod.AYUVA_CARE_PAY;
+    const destination = toWallet ? 'wallet' : 'original';
     const payment = Types.ObjectId.isValid(id)
       ? await this.paymentModel.findOneAndUpdate(
           {
@@ -240,6 +274,7 @@ export class PartnerBillPaymentsService {
             providerId: actor.provider._id,
             voidedAt: null,
             // Checked in the same write, so two refunds can't overshoot together.
+            ...(toWallet && { walletHeld: { $gte: amount - 0.001 } }),
             $expr: {
               $lte: [
                 { $add: [{ $ifNull: ['$refunded', 0] }, amount] },
@@ -248,7 +283,10 @@ export class PartnerBillPaymentsService {
             },
           },
           {
-            $inc: { refunded: amount },
+            $inc: {
+              refunded: amount,
+              ...(toWallet && { walletHeld: -amount }),
+            },
             $push: {
               refunds: {
                 refundNo,
@@ -266,16 +304,11 @@ export class PartnerBillPaymentsService {
       : null;
     if (!payment)
       throw new BadRequestException(
-        'That is more than is left on this receipt, or the receipt is void',
+        toWallet
+          ? 'Only money that came from the patient’s Medical Wallet can go back to it, and this receipt doesn’t have that much. Choose a counter refund, or void the receipt if it was never paid'
+          : 'That is more than is left on this receipt, or the receipt is void',
       );
-    if (destination === 'wallet' && payment.patientId) {
-      await this.userModel
-        .updateOne(
-          { _id: payment.patientId },
-          { $inc: { medicalWalletBalance: amount } },
-        )
-        .exec();
-    }
+    if (toWallet) await this.addToWallet(payment.patientId, amount);
     await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
       refund: refundNo,
       amount,
@@ -325,29 +358,33 @@ export class PartnerBillPaymentsService {
       r.destination ??
       (r.method === DeskPaymentMethod.AYUVA_CARE_PAY ? 'wallet' : 'original');
 
-    tx.refundAmount = newRefunded;
-    tx.refundReason = r.reason;
-    tx.refundedAt = new Date();
-    tx.status =
-      newRefunded >= tx.amount - 0.001
-        ? TransactionStatus.REFUNDED
-        : TransactionStatus.PARTIALLY_REFUNDED;
-    tx.metadata = {
-      ...(tx.metadata ?? {}),
-      refundNo,
-      refundDestination: destination,
-      refundedBy: actor.member.fullName,
-    };
-    await tx.save();
+    // Only while the total refunded is still what was read above, so a double click can't refund twice.
+    const saved = await this.txModel.updateOne(
+      { _id: tx._id, refundAmount: tx.refundAmount ?? null },
+      {
+        $set: {
+          refundAmount: newRefunded,
+          refundReason: r.reason,
+          refundedAt: new Date(),
+          status:
+            newRefunded >= tx.amount - 0.001
+              ? TransactionStatus.REFUNDED
+              : TransactionStatus.PARTIALLY_REFUNDED,
+          metadata: {
+            ...(tx.metadata ?? {}),
+            refundNo,
+            refundDestination: destination,
+            refundedBy: actor.member.fullName,
+          },
+        },
+      },
+    );
+    if (!saved.modifiedCount)
+      throw new ConflictException(
+        'This payment was refunded a moment ago. Refresh the page before refunding again',
+      );
 
-    if (destination === 'wallet' && tx.patientId) {
-      await this.userModel
-        .updateOne(
-          { _id: tx.patientId },
-          { $inc: { medicalWalletBalance: amount } },
-        )
-        .exec();
-    }
+    if (destination === 'wallet') await this.addToWallet(tx.patientId, amount);
     await this.audit.record({
       actorId: actor.userId,
       action: AuditAction.PARTNER_PAYMENT_RECORD,
@@ -412,6 +449,7 @@ export class PartnerBillPaymentsService {
       recordedByName: p.recordedByName ?? null,
       voidReason: p.voidReason ?? null,
       refunded: p.refunded ?? 0,
+      walletHeld: p.walletHeld ?? 0,
       refunds: (p.refunds ?? []).map((r) => ({
         refundNo: r.refundNo,
         amount: r.amount,

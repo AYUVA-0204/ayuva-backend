@@ -302,13 +302,12 @@ export class AdjustStockDto {
 }
 
 export class LabPaymentDto {
-  @ApiProperty({ enum: ['cash', 'card', 'upi', 'insurance', 'ayuva_care_pay'] })
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'insurance'] })
   @IsIn([
     DeskPaymentMethod.CASH,
     DeskPaymentMethod.CARD,
     DeskPaymentMethod.UPI,
     DeskPaymentMethod.INSURANCE,
-    DeskPaymentMethod.AYUVA_CARE_PAY,
   ])
   method: DeskPaymentMethod;
 

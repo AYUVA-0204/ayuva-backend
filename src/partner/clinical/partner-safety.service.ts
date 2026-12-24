@@ -38,6 +38,14 @@ import {
 import { AddAllergyDto, RxCheckDto } from './dto/safety.dto';
 import { checkPrescription } from './rx-safety';
 
+/** Ways of writing "none" in a free-text list of allergies or conditions. */
+const NONE =
+  /^(none( known)?|nil|no|nka|nkda|na|n\/a|-|no (known )?(drug |food )?allerg(y|ies))\.?$/i;
+
+/** What was really listed, without the blanks and the "none"s. */
+export const listed = (items: (string | undefined)[] = []) =>
+  items.map((s) => s?.trim() ?? '').filter((s) => s && !NONE.test(s));
+
 const VIEW_WINDOW_MS = 30 * 60 * 1000;
 const DAY = 86_400_000;
 
@@ -288,7 +296,8 @@ export class PartnerSafetyService {
     }));
   }
 
-  private async alertsFor(actor: PartnerActor, patientId: Types.ObjectId) {
+  /** `noKnownAllergies` is set only once a clinician here has confirmed it: empty lists mean nobody has asked. */
+  async alertsFor(actor: PartnerActor, patientId: Types.ObjectId) {
     const [profile, entries] = await Promise.all([
       this.profileModel
         .findOne({ userId: patientId })
@@ -304,14 +313,10 @@ export class PartnerSafetyService {
         .sort({ createdAt: 1 })
         .exec(),
     ]);
-    const clean = (list?: string[]) =>
-      (list ?? [])
-        .map((s) => s.trim())
-        .filter((s) => s && !/^(none|nil|no|nkda|na|n\/a|-)$/i.test(s));
     const nkda = entries.find((e) => e.kind === 'nkda');
     return {
-      patientReported: clean(profile?.allergies),
-      conditions: clean(profile?.conditions),
+      patientReported: listed(profile?.allergies),
+      conditions: listed(profile?.conditions),
       recorded: entries
         .filter((e) => e.kind === 'allergy')
         .map((e) => ({

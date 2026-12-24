@@ -17,15 +17,17 @@ import { ReportInterpreterController } from './report-interpreter.controller';
 import { ReportInterpreterService } from './report-interpreter.service';
 import { AuthModule } from '../../auth/auth.module';
 import { AiInteractionLogModule } from '../ai-interaction-log/ai-interaction-log.module';
+import { RecordsModule } from '../../core/records/records.module';
 
 /**
- * Report Interpreter endpoints (TRD §4.4, §5.3) — MOCK plain-language
- * interpretation (docs/AI_INTEGRATION_CONTRACT.md).
+ * Report Interpreter endpoints (TRD §4.4, §5.3) — plain-language explanation
+ * of the patient's own document, by rules (docs/AI_INTEGRATION_CONTRACT.md).
  */
 @Module({
   imports: [
     AuthModule,
     AiInteractionLogModule,
+    RecordsModule,
     MongooseModule.forFeature([
       { name: ReportInterpretation.name, schema: ReportInterpretationSchema },
       { name: MedicalRecord.name, schema: MedicalRecordSchema },
