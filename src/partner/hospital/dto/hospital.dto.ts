@@ -20,6 +20,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import { BedStatus, WARD_TYPES, WardGender } from '../schemas/ward.schema';
 import {
   ADMISSION_TYPES,
@@ -36,11 +37,7 @@ export class CreateWardDto {
   @MinLength(2)
   @MaxLength(80)
   name: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional({ enum: WARD_TYPES })
   @IsOptional()
   @IsIn(WARD_TYPES)
@@ -92,11 +89,7 @@ export class UpdateWardDto {
   @MinLength(2)
   @MaxLength(80)
   name?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional({ enum: WARD_TYPES })
   @IsOptional()
   @IsIn(WARD_TYPES)
@@ -260,11 +253,7 @@ export class AdmitDto {
   gender?: string;
   @ApiProperty() @IsMongoId() wardId: string;
   @ApiProperty() @IsMongoId() bedId: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() attendingMemberId?: string;
   @ApiPropertyOptional()
   @IsOptional()
@@ -338,11 +327,7 @@ export class TransferDto {
   @IsOptional()
   @IsIn(['female', 'male', 'other'])
   gender?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() attendingMemberId?: string;
   @ApiPropertyOptional()
   @IsOptional()
@@ -443,11 +428,7 @@ export class CreateClaimDto {
   @IsOptional()
   @IsIn(['cashless', 'reimbursement'])
   claimType?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiProperty() @IsNumber() @Min(0) amountClaimed: number;
   @ApiPropertyOptional()
   @IsOptional()
@@ -487,11 +468,7 @@ export class UpdateClaimDto {
   @IsOptional()
   @IsIn(['cashless', 'reimbursement'])
   claimType?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()

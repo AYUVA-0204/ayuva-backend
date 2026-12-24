@@ -37,7 +37,12 @@ export const CASE_ROLES = [
   'managed',
 ] as const;
 
-/** A CPD / CME activity the doctor attended or gave, with the credits it carries. */
+/**
+ * An entry in the doctor's Personal Clinical Reading Log: something read,
+ * attended or taught. `credits` holds hours as the doctor counts them and
+ * `accreditingBody` who gave the certificate, if anyone did; both are the
+ * doctor's own words, and nothing here is an accredited CME / CPD credit.
+ */
 @Schema({ timestamps: true, collection: 'doctor_cpd_activities' })
 export class CpdActivity {
   @Prop({
@@ -84,7 +89,7 @@ export class CaseLogEntry {
 export type CaseLogEntryDocument = HydratedDocument<CaseLogEntry>;
 export const CaseLogEntrySchema = SchemaFactory.createForClass(CaseLogEntry);
 
-/** The doctor's credit target for their council's renewal cycle. */
+/** The doctor's own goal: hours to log between two dates. `council` is a free note. */
 @Schema({ timestamps: true, collection: 'doctor_cpd_goals' })
 export class CpdGoal {
   @Prop({

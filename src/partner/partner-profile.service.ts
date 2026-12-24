@@ -34,6 +34,8 @@ import { PartnerContextService } from './partner-context.service';
 import { PartnerRecordsService } from './partner-records.service';
 import { UpdatePartnerProfileDto } from './dto/partner.dto';
 import { StaffRole, roleLabel } from './rbac/partner-permissions';
+import { departmentNames, specialtyNames } from '../core/providers/medical-names';
+import { departmentGroups } from './departments/partner-departments.service';
 import { registrationStateOf } from './staff/registration-status';
 
 /** Appointments in these states no longer hold their slot. */
@@ -85,6 +87,8 @@ export class PartnerProfileService {
     return {
       ...this.toProfile(ctx.provider),
       orgType: ctx.orgType,
+      // Offered in every department picker after the organisation's own.
+      standardDepartments: departmentGroups(ctx.orgType),
       membership: {
         id: m.id,
         role: m.role,
@@ -139,20 +143,10 @@ export class PartnerProfileService {
 
   async updateProfile(userId: string, dto: UpdatePartnerProfileDto) {
     const provider = await this.context.requireLive(userId);
-    for (const key of EDITABLE_FIELDS) {
-      if (dto[key] !== undefined) {
-        provider.set(
-          key,
-          key === 'departments'
-            ? [
-                ...new Set(
-                  (dto.departments ?? []).map((d) => d.trim()).filter(Boolean),
-                ),
-              ]
-            : dto[key],
-        );
-      }
-    }
+    for (const key of EDITABLE_FIELDS)
+      if (dto[key] !== undefined) provider.set(key, dto[key]);
+    if (dto.departments) provider.departments = departmentNames(dto.departments);
+    if (dto.specialty) provider.specialty = specialtyNames(dto.specialty);
     await provider.save();
     return this.getMe(userId);
   }

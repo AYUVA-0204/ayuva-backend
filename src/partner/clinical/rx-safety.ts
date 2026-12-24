@@ -699,6 +699,12 @@ export function ingredientsOf(medicine: string): string[] {
   return [...found];
 }
 
+/** Every medicine name the checker knows, generic and brand, for typing help. */
+export const KNOWN_MEDICINES: readonly string[] = [
+  ...INGREDIENT_KEYS,
+  ...BRAND_KEYS,
+].sort();
+
 function classesOf(ingredients: string[]): Set<string> {
   const out = new Set<string>();
   for (const i of ingredients) {

@@ -147,6 +147,8 @@ export class OtStageEntry {
   @Prop({ required: true }) to: string;
   @Prop() byName?: string;
   @Prop() note?: string;
+  /** An emergency override: the checks still missing at Wheels In. The note is the clinical reason. */
+  @Prop({ type: [String], default: undefined }) overrode?: string[];
 }
 export const OtStageEntrySchema = SchemaFactory.createForClass(OtStageEntry);
 

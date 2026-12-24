@@ -18,6 +18,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import {
   ANAESTHESIA_TYPES,
   OT_PRIORITIES,
@@ -114,12 +115,7 @@ export class BookOtCaseDto {
   @IsOptional()
   @IsIn(OT_PRIORITIES)
   priority?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
 
   @ApiProperty() @IsMongoId() surgeonMemberId: string;
   @ApiPropertyOptional()
@@ -174,6 +170,20 @@ export class OtStageDto {
   @IsString()
   @MaxLength(300)
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Emergency override: the clinical reason for Wheels In while the pre-op checklist still needs something. Kept in the case history and the audit trail',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MinLength(10, {
+    message:
+      'Write the clinical reason for the emergency override (at least 10 characters)',
+  })
+  @MaxLength(300)
+  overrideReason?: string;
 }
 
 export class OtPreOpTicksDto {

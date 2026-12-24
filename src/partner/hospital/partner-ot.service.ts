@@ -70,6 +70,7 @@ import {
 } from './dto/ot.dto';
 import {
   Stage,
+  canMove,
   isLocalOnly,
   minutes,
   missingFor,
@@ -101,6 +102,16 @@ const BLOCKING: OtStatus[] = [
   OtStatus.PRE_OP,
   OtStatus.IN_THEATRE,
 ];
+const TIME_NAME: Record<OtTimeDto['field'], string> = {
+  wheeledIn: 'Wheels in',
+  anaesthesiaStart: 'Anaesthesia',
+  incision: 'Incision',
+  closure: 'Closure',
+  wheeledOut: 'Wheels out',
+  recoveryIn: 'Into recovery',
+  recoveryOut: 'Out of recovery',
+};
+
 const PRE_OP_ITEMS = [
   'consent',
   'siteMarked',
@@ -686,7 +697,13 @@ export class PartnerOtService {
       safety: c.safety ?? {},
       postOp: c.postOp ?? null,
     });
-    if (missing.length)
+    if (dto.overrideReason && to !== 'in_theatre')
+      throw new BadRequestException(
+        'Only Wheels In can be done on an emergency override',
+      );
+    // In an emergency the patient goes in without them, for a written reason.
+    const overrode = dto.overrideReason && canMove(from, to) ? missing : [];
+    if (missing.length && !overrode.length)
       throw new BadRequestException(
         missing.length === 1 && /can't go/.test(missing[0])
           ? missing[0]
@@ -716,13 +733,30 @@ export class PartnerOtService {
       from,
       to,
       byName: actor.member.fullName,
-      note: dto.note || undefined,
+      note: (overrode.length ? dto.overrideReason : dto.note) || undefined,
+      ...(overrode.length && { overrode }),
     });
     await c.save();
-    await this.record(actor, 'OtCase', c.id, c.caseNo, {
-      change: `stage_${to}`,
-      from,
-    });
+    if (overrode.length)
+      await this.record(
+        actor,
+        'OtCase',
+        c.id,
+        `${c.caseNo} without: ${overrode.join('; ')}. Reason: ${dto.overrideReason}`,
+        {
+          change: `stage_${to}`,
+          from,
+          missing: overrode,
+          reason: dto.overrideReason,
+          ...(c.patientId && { patientId: c.patientId.toString() }),
+        },
+        AuditAction.PARTNER_OT_OVERRIDE,
+      );
+    else
+      await this.record(actor, 'OtCase', c.id, c.caseNo, {
+        change: `stage_${to}`,
+        from,
+      });
     return this.toResponse(c, await this.caseContext(actor, c));
   }
 
@@ -817,15 +851,20 @@ export class PartnerOtService {
       ['wheeledIn', 'wheeledOut'],
       ['recoveryIn', 'recoveryOut'],
     ];
+    const was = times[dto.field];
     times[dto.field] = at;
     for (const [a, b] of order)
       if (times[a] && times[b] && times[b] < times[a])
-        throw new BadRequestException(`${b} can't be before ${a}`);
+        throw new BadRequestException(
+          `${TIME_NAME[b]} can't be before ${TIME_NAME[a].toLowerCase()}`,
+        );
     c.times = times;
     c.markModified('times');
     await c.save();
     await this.record(actor, 'OtCase', c.id, c.caseNo, {
       change: `time_${dto.field}`,
+      at: at.toISOString(),
+      ...(was && { was: was.toISOString() }),
     });
     return this.toResponse(c, await this.caseContext(actor, c));
   }
@@ -1243,6 +1282,7 @@ export class PartnerOtService {
         to: s.to,
         byName: s.byName ?? null,
         note: s.note ?? null,
+        overrode: s.overrode?.length ? s.overrode : null,
       })),
       cancelReason: c.cancelReason ?? null,
       bookedByName: c.bookedByName ?? null,
@@ -1255,10 +1295,11 @@ export class PartnerOtService {
     targetId: string,
     label: string,
     metadata: Record<string, unknown>,
+    action = AuditAction.PARTNER_OT_UPDATE,
   ) {
     return this.audit.record({
       actorId: actor.userId,
-      action: AuditAction.PARTNER_OT_UPDATE,
+      action,
       targetType,
       targetId,
       metadata: { providerId: actor.provider.id, label, ...metadata },

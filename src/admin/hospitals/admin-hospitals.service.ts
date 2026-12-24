@@ -7,6 +7,7 @@ import { CreateHospitalDto } from './dto/create-hospital.dto';
 import { UpdateHospitalDto } from './dto/update-hospital.dto';
 import { AdminHospitalResponseDto } from './dto/admin-hospital-response.dto';
 import { buildSafeRegex } from '../../common/utils/regex.util';
+import { departmentNames, specialtyNames } from '../../core/providers/medical-names';
 import {
   Provider,
   ProviderCategory,
@@ -94,8 +95,8 @@ export class AdminHospitalsService {
     const hospital = await this.hospitalModel.create({
       name: dto.name,
       type: dto.type,
-      specialty: dto.specialty,
-      departments: dto.departments,
+      specialty: specialtyNames(dto.specialty),
+      departments: departmentNames(dto.departments),
       facilities: dto.facilities,
       languages: dto.languages,
       locations: dto.locations,
@@ -112,8 +113,8 @@ export class AdminHospitalsService {
 
     if (dto.name !== undefined) hospital.name = dto.name;
     if (dto.type !== undefined) hospital.type = dto.type;
-    if (dto.specialty !== undefined) hospital.specialty = dto.specialty;
-    if (dto.departments !== undefined) hospital.departments = dto.departments;
+    if (dto.specialty !== undefined) hospital.specialty = specialtyNames(dto.specialty);
+    if (dto.departments !== undefined) hospital.departments = departmentNames(dto.departments);
     if (dto.facilities !== undefined) hospital.facilities = dto.facilities;
     if (dto.languages !== undefined) hospital.languages = dto.languages;
     if (dto.locations !== undefined) hospital.locations = dto.locations;

@@ -6,7 +6,7 @@ import type { ResearchFilter } from './dto/vault.dto';
  * licensed feeds (NICE). Search terms leave AYUVA, so the portal warns not to
  * type patient details; they are not logged here.
  */
-const EPMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search';
+export const EPMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search';
 const PAGE_SIZE = 10;
 // Europe PMC is free and its answers vary from under a second to timing out;
 // after 12 s the search falls back to PubMed's own E-utilities.
@@ -31,6 +31,34 @@ const FILTER_QUERY: Record<ResearchFilter, string> = {
   reviews: 'PUB_TYPE:"review"',
   open: 'OPEN_ACCESS:y',
 };
+
+/** Words that say nothing about the topic, including how questions are spoken. */
+const FILLER = new Set(
+  'a about after an and any are as at be best between by can could did do does during for from give given has have how i in is it its latest me new of on or per please recommended search should show tell than that the their them there these this to use used using versus vs was were what when where which who why will with'.split(
+    ' ',
+  ),
+);
+
+/**
+ * Plain words, looked for in titles and abstracts only, as PubMed does. Europe
+ * PMC otherwise matches them anywhere in the full text, which puts a
+ * myelofibrosis guideline first for "hypertension combination therapy". Null
+ * when there is nothing to narrow: the words are all filler, or the doctor
+ * wrote a query of their own (field tags, brackets, AND / OR / NOT).
+ */
+export function focusedQuery(q: string): string | null {
+  if (/[:()[\]]|\b(?:AND|OR|NOT)\b/.test(q)) return null;
+  const words = (q.match(/"[^"]+"|[^\s",;]+/g) ?? [])
+    .map((w) => w.replace(/^[^\p{L}\p{N}"]+|[^\p{L}\p{N}"]+$/gu, ''))
+    .filter((w) => w && !FILLER.has(w.toLowerCase()));
+  if (!words.length) return null;
+  return words
+    .map((w) => {
+      const bare = w.replace(/"/g, '');
+      return `TITLE_ABS:${/^[\p{L}\p{N}]+$/u.test(bare) ? bare : `"${bare}"`}`;
+    })
+    .join(' AND ');
+}
 
 export function researchUrl(
   q: string,
@@ -82,7 +110,7 @@ export interface EpmcResult {
 }
 
 /** Abstract HTML to text: section headings become "Rationale: …", other tags a space. */
-const stripTags = (s: string) =>
+export const stripTags = (s: string) =>
   s
     .replace(/<\/h\d>/gi, ': ')
     .replace(/<[^>]+>/g, ' ')
@@ -192,7 +220,7 @@ export function mapPubmed(r: PubmedSummary): ResearchHit {
   };
 }
 
-async function getJson<T>(
+export async function getJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   timeoutMs: number,
@@ -208,7 +236,34 @@ async function getJson<T>(
   return (await res.json()) as T;
 }
 
+/** Cursors of a search that had to look beyond titles and abstracts. */
+const WIDE = 'wide:';
+
+/** Titles and abstracts first; anywhere in the text when nothing there matches. */
 async function searchEuropePmc(
+  q: string,
+  filter: ResearchFilter,
+  cursor: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<SearchResult> {
+  const narrow = cursor?.startsWith(WIDE) ? null : focusedQuery(q);
+  if (narrow) {
+    const found = await europePmcPage(narrow, filter, cursor, fetchImpl);
+    if (found.hitCount || cursor) return found;
+  }
+  const wide = await europePmcPage(
+    q,
+    filter,
+    cursor?.replace(WIDE, ''),
+    fetchImpl,
+  );
+  return {
+    ...wide,
+    nextCursor: wide.nextCursor && `${WIDE}${wide.nextCursor}`,
+  };
+}
+
+async function europePmcPage(
   q: string,
   filter: ResearchFilter,
   cursor: string | undefined,

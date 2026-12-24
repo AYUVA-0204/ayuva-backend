@@ -75,6 +75,7 @@ import {
 } from './dto/staff.dto';
 import { FreezeAccountDto } from '../security/dto/security.dto';
 import { registrationStateOf } from './registration-status';
+import { staffDepartment } from '../departments/partner-departments.service';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PREFERENCE_MAX_BYTES = 16 * 1024;
@@ -115,21 +116,12 @@ function assertValidRoster(blocks: DutyBlockDto[]) {
     }
   }
 }
-/**
- * A department from the organisation's list, matched case-insensitively and
- * returned as listed. Any name is accepted while no list has been set up.
- */
-function listedDepartment(value: string, listed: string[]): string {
-  if (!listed.length) return value;
-  const match = listed.find(
-    (d) => d.trim().toLowerCase() === value.toLowerCase(),
-  );
-  if (!match)
-    throw new BadRequestException(
-      `${value} isn't one of your departments — add it under Settings → Organisation first`,
-    );
-  return match;
-}
+/** Who sees patients: doctors, and the doctor who owns a clinic. */
+const practises = (
+  orgType: OrgType,
+  m: Pick<PartnerMember, 'role' | 'isOwner'>,
+) =>
+  m.role === StaffRole.DOCTOR || (m.isOwner && orgType === OrgType.CLINIC);
 
 /** Labs dispatch home collections to phlebotomists and technicians marked as field collectors. */
 const FIELD_COLLECTOR_ROLES = [StaffRole.NURSE, StaffRole.TECHNICIAN];
@@ -192,10 +184,7 @@ export class PartnerStaffService {
     this.assertAssignable(actor, dto.role);
     // Hospitals route schedules, rosters and audits by wing, so everyone gets one.
     const department = dto.department?.trim()
-      ? listedDepartment(
-          dto.department.trim(),
-          actor.provider.departments ?? [],
-        )
+      ? await staffDepartment(actor.provider, dto.department)
       : undefined;
     if (!department && actor.orgType === OrgType.HOSPITAL)
       throw new BadRequestException(
@@ -235,6 +224,9 @@ export class PartnerStaffService {
         phone: dto.phone,
         title: dto.title,
         department,
+        ...(dto.role === StaffRole.DOCTOR && {
+          specialization: dto.specialization,
+        }),
         registrationNumber: dto.registrationNumber,
         fieldCollector: dto.fieldCollector ?? false,
         inviteTokenHash: hash,
@@ -288,7 +280,7 @@ export class PartnerStaffService {
         ? undefined
         : value === member.department
           ? value
-          : listedDepartment(value, actor.provider.departments ?? []);
+          : await staffDepartment(actor.provider, value);
       if (!next && member.department && actor.orgType === OrgType.HOSPITAL)
         throw new BadRequestException(
           'Hospital staff need a primary department — choose another one instead of clearing it',
@@ -302,6 +294,14 @@ export class PartnerStaffService {
         if (value !== member[key]) changes[key] = value ?? null;
         member.set(key, value);
       }
+    }
+    // Someone moved to a role that doesn't see patients stops being found by it.
+    const specialization = practises(actor.orgType, member)
+      ? (dto.specialization ?? member.specialization) || undefined
+      : undefined;
+    if (specialization !== member.specialization) {
+      changes.specialization = specialization ?? null;
+      member.set('specialization', specialization);
     }
     if (dto.dutySchedule !== undefined) {
       assertValidRoster(dto.dutySchedule);
@@ -1058,6 +1058,7 @@ export class PartnerStaffService {
       status: m.status,
       title: m.title ?? null,
       department: m.department ?? null,
+      specialization: m.specialization ?? null,
       registrationNumber: m.registrationNumber ?? null,
       registration: registrationStateOf(m, actor.provider),
       fieldCollector: m.fieldCollector ?? false,

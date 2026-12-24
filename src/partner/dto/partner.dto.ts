@@ -23,6 +23,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ProviderCategory } from '../../core/providers/schemas/provider.schema';
+import { OptionalDepartment } from '../departments/department.dto';
 import { OVERVIEW_RANGES, type OverviewRange } from '../dashboard-overview';
 import { IsStrongPassword } from '../../common/validators/is-strong-password.decorator';
 
@@ -163,7 +164,7 @@ export class UpdatePartnerProfileDto {
   @ApiPropertyOptional({ type: [String], description: 'Departments / units, e.g. Cardiology, OPD, ICU' })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(40)
+  @ArrayMaxSize(150)
   @IsString({ each: true })
   departments?: string[];
 
@@ -203,7 +204,7 @@ export class AssignAppointmentDto {
   @IsMongoId()
   memberId?: string | null;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() department?: string;
+  @OptionalDepartment() department?: string;
 }
 
 export class RejectAppointmentDto {
@@ -254,7 +255,7 @@ export class PartnerBookDto {
 
   @ApiPropertyOptional() @IsOptional() @IsMongoId() memberId?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) department?: string;
+  @OptionalDepartment() department?: string;
 }
 
 export class PartnerSlotsQueryDto {

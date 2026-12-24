@@ -215,6 +215,7 @@ export class PartnerRecordsService {
         fee: a.fee ?? null,
         tokenNo: a.tokenNo ?? null,
         vitalsAt: a.vitalsAt?.toISOString() ?? null,
+        triagePriority: a.triagePriority ?? 'normal',
         preVisit: preVisit.has(a.id),
       };
     });

@@ -23,6 +23,11 @@ import {
 
 export const CPD_LIMITS = { activities: 1000, cases: 5000 };
 
+/** The client's name for it: it must never read as accredited CME / CPD. */
+export const READING_LOG = 'Personal Clinical Reading Log';
+export const NOT_ACCREDITED =
+  'Recorded by the doctor for their own use. It is not a CME or CPD certificate, and neither AYUVA nor a medical council (NMC, state council, GMC) has checked or accredited it.';
+
 /**
  * Things that would identify a patient. The logbook is for the doctor's
  * portfolio, so it keeps an age band and the clinical facts only.
@@ -78,9 +83,9 @@ const SEX_LABEL: Record<string, string> = {
 };
 
 /**
- * CPD / CME credits and the case logbook in the Doctor's Vault: private to the
- * login that made them, like the rest of the vault. The PDF export is the
- * statement the doctor takes to their council or next employer.
+ * The Personal Clinical Reading Log and the case logbook in the Doctor's Vault:
+ * private to the login that made them, like the rest of the vault. The PDF
+ * export is the doctor's own record to keep; it says it is not accredited.
  */
 @Injectable()
 export class PartnerCpdService {
@@ -93,7 +98,7 @@ export class PartnerCpdService {
     private readonly goalModel: Model<CpdGoalDocument>,
   ) {}
 
-  /** Activities, the target and the credits earned in the current cycle. */
+  /** Activities, the doctor's own goal and the hours recorded towards it. */
   async overview(actor: PartnerActor) {
     const owner = this.owner(actor);
     const [goal, activities, cases] = await Promise.all([
@@ -142,7 +147,7 @@ export class PartnerCpdService {
       CPD_LIMITS.activities
     )
       throw new BadRequestException(
-        `The vault holds up to ${CPD_LIMITS.activities} CPD activities`,
+        `The reading log holds up to ${CPD_LIMITS.activities} entries`,
       );
     const a = await this.activityModel.create({
       ownerUserId: owner,
@@ -204,7 +209,7 @@ export class PartnerCpdService {
     return { id, removed: true };
   }
 
-  /** The CPD statement (activities in the cycle) and the de-identified case log, as one PDF. */
+  /** The reading log (entries in the goal's period) and the de-identified case log, as one PDF. */
   async exportPdf(actor: PartnerActor) {
     const owner = this.owner(actor);
     const [goal, activities, cases] = await Promise.all([
@@ -219,9 +224,9 @@ export class PartnerCpdService {
       : activities;
     const summary = this.summary(activities, goal);
     const name = actor.member.fullName;
-    const pdf = new PdfBuilder({ title: 'CPD statement and case logbook' })
+    const pdf = new PdfBuilder({ title: READING_LOG })
       .banner(
-        'CPD / CME statement and case logbook',
+        `${READING_LOG} and case logbook`,
         name,
         goal ? `${fmt(goal.cycleStart)} – ${fmt(goal.cycleEnd)}` : undefined,
       )
@@ -229,18 +234,19 @@ export class PartnerCpdService {
         [
           ['Doctor', name],
           ['Registration no.', actor.member.registrationNumber || '—'],
-          ['Council', goal?.council || '—'],
+          ['Note', goal?.council || '—'],
           [
-            'Credits',
+            'Hours (own count)',
             goal
-              ? `${summary.cycleCredits} of ${goal.targetCredits} in this cycle`
+              ? `${summary.cycleCredits} of a goal of ${goal.targetCredits}`
               : `${summary.totalCredits} recorded`,
           ],
         ],
         2,
       )
+      .text(NOT_ACCREDITED, { size: 9, gapAfter: 6 })
       .heading(
-        goal ? 'CPD / CME activities in this cycle' : 'CPD / CME activities',
+        goal ? 'Reading and learning in this period' : 'Reading and learning',
       );
     if (inCycle.length)
       pdf.table(
@@ -248,20 +254,20 @@ export class PartnerCpdService {
           { header: 'Date', width: 0.16 },
           { header: 'Activity', width: 0.34 },
           { header: 'Organiser', width: 0.18 },
-          { header: 'Accrediting body', width: 0.2 },
-          { header: 'Credits', width: 0.12, align: 'right' },
+          { header: 'Certificate from', width: 0.2 },
+          { header: 'Hours', width: 0.12, align: 'right' },
         ],
         inCycle.map((a) => [
           fmt(a.date),
           a.title,
           a.organiser || '—',
           a.accreditingBody || '—',
-          String(round(a.credits)),
+          a.credits ? String(round(a.credits)) : '—',
         ]),
       );
-    else pdf.text('No activities recorded.', { size: 10 });
+    else pdf.text('Nothing recorded yet.', { size: 10 });
     if (summary.byBody.length > 1) {
-      pdf.heading('Credits by accrediting body', 11);
+      pdf.heading('Hours by who gave the certificate (as entered)', 11);
       summary.byBody.forEach((b) =>
         pdf.text(`${b.body}: ${b.credits}`, { size: 10 }),
       );
@@ -300,10 +306,10 @@ export class PartnerCpdService {
     return {
       buffer: pdf
         .footer(
-          'Recorded by the doctor in the Ayuva Doctor’s Vault. Certificates are held by the doctor. No patient identifiers.',
+          'Self-recorded in the Ayuva Doctor’s Vault. Not a CME or CPD certificate. No patient identifiers.',
         )
         .build(),
-      fileName: `CPD statement and case logbook ${name}.pdf`,
+      fileName: `${READING_LOG} and case logbook ${name}.pdf`,
     };
   }
 
@@ -318,7 +324,8 @@ export class PartnerCpdService {
       : activities;
     const byBody = new Map<string, number>();
     for (const a of inCycle) {
-      const body = a.accreditingBody.trim() || 'Not stated';
+      if (!a.credits) continue; // Logged as read, with no time against it.
+      const body = a.accreditingBody.trim() || 'No certificate';
       byBody.set(body, (byBody.get(body) ?? 0) + a.credits);
     }
     const cycleCredits = round(inCycle.reduce((s, a) => s + a.credits, 0));

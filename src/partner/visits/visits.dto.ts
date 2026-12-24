@@ -15,6 +15,11 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import {
+  TRIAGE_PRIORITIES,
+  type TriagePriority,
+} from '../../core/appointments/schemas/appointment.schema';
+import { OptionalDepartment } from '../departments/department.dto';
 import { DeskPaymentMethod } from '../hospital/schemas/bill-payment.schema';
 
 const trim = ({ value }: { value: unknown }) =>
@@ -58,12 +63,7 @@ export class DeskBookDto {
   @IsMongoId()
   memberId?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
 
   @ApiPropertyOptional({
     description: 'Leave date and time out for a walk-in seen now',
@@ -132,6 +132,14 @@ export class SaveVitalsDto {
   @IsString()
   @MaxLength(1000)
   complaint?: string;
+
+  @ApiPropertyOptional({
+    enum: TRIAGE_PRIORITIES,
+    description: 'Urgent patients are shown first and the doctor is told',
+  })
+  @IsOptional()
+  @IsIn(TRIAGE_PRIORITIES)
+  priority?: TriagePriority;
 
   @ApiPropertyOptional({ description: 'Asked, and the patient reports none' })
   @IsOptional()

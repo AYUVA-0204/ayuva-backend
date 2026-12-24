@@ -8,6 +8,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
 import {
   Provider,
+  ProviderCategory,
   ProviderDocument,
   ProviderStatus,
 } from './schemas/provider.schema';
@@ -28,6 +29,12 @@ import {
   MarketplaceTaxonomy,
   MarketplaceTaxonomyDocument,
 } from '../../admin/marketplace/schemas/marketplace-taxonomy.schema';
+import {
+  MemberStatus,
+  PartnerMember,
+  PartnerMemberDocument,
+} from '../../partner/staff/schemas/partner-member.schema';
+import { searchTerms, wordStart } from './medical-names';
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -43,6 +50,8 @@ export class ProvidersService {
     private readonly slotModel: Model<AppointmentSlotDocument>,
     @InjectModel(MarketplaceTaxonomy.name)
     private readonly taxonomyModel: Model<MarketplaceTaxonomyDocument>,
+    @InjectModel(PartnerMember.name)
+    private readonly memberModel: Model<PartnerMemberDocument>,
   ) {}
 
   async findAll(
@@ -54,15 +63,19 @@ export class ProvidersService {
     ];
 
     if (query.query) {
-      const re = buildSafeRegex(query.query);
+      // A few letters count at the start of a word only: "ENT" isn't in "Smile Dental".
+      const re =
+        query.query.trim().length > MIN_EXPANSION_LENGTH
+          ? buildSafeRegex(query.query)
+          : wordStart(query.query);
       and.push({
-        $or: [{ name: re }, { specialty: re }, ...(await this.taxonomyMatchers(query.query))],
+        $or: [{ name: re }, ...(await this.specialtyMatchers(query.query))],
       });
     }
     if (query.specialty) {
       const re = buildSafeRegex(query.specialty);
       and.push({
-        $or: [{ type: re }, { specialty: re }, ...(await this.taxonomyMatchers(query.specialty))],
+        $or: [{ type: re }, ...(await this.specialtyMatchers(query.specialty))],
       });
     }
     if (query.insurer) and.push({ 'insurancePanel.insurer': query.insurer });
@@ -98,6 +111,36 @@ export class ProvidersService {
   }
 
   /**
+   * Who offers what was searched for: clinics by their specialties, hospitals
+   * by their departments, and either by the specialists on their staff.
+   */
+  private async specialtyMatchers(
+    text: string,
+  ): Promise<QueryFilter<ProviderDocument>[]> {
+    const matchers: QueryFilter<ProviderDocument>[] = [
+      { specialty: wordStart(text) },
+      ...(await this.taxonomyMatchers(text)),
+    ];
+    // The category chips (GP, Physio…) are about the type of provider only.
+    const terms = (Object.values(ProviderCategory) as string[]).includes(text)
+      ? null
+      : searchTerms(text);
+    if (!terms) return matchers;
+    const staffed = await this.memberModel
+      .distinct('providerId', {
+        status: MemberStatus.ACTIVE,
+        specialization: { $in: terms.doctors },
+      })
+      .exec();
+    return [
+      ...matchers,
+      { specialty: { $in: terms.names } },
+      { departments: { $in: terms.names } },
+      ...(staffed.length ? [{ _id: { $in: staffed } }] : []),
+    ];
+  }
+
+  /**
    * Marketplace Governance categories widen a search: a category's name, its
    * synonyms and the partner services mapped to it all match one another
    * (so "Cardiology" finds a clinic's "Heart Scan"), and a mapped service
@@ -105,7 +148,7 @@ export class ProvidersService {
    */
   private async taxonomyMatchers(text: string): Promise<QueryFilter<ProviderDocument>[]> {
     if (text.trim().length < MIN_EXPANSION_LENGTH) return [];
-    const re = buildSafeRegex(text);
+    const re = wordStart(text);
     const categories = await this.taxonomyModel
       .find({
         isActive: true,
@@ -126,7 +169,7 @@ export class ProvidersService {
       }
     }
 
-    const patterns = [...terms].map((t) => buildSafeRegex(t));
+    const patterns = [...terms].map(wordStart);
     const matchers: QueryFilter<ProviderDocument>[] = [];
     if (patterns.length) {
       matchers.push({ specialty: { $in: patterns } }, { departments: { $in: patterns } });

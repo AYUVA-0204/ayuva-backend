@@ -159,6 +159,10 @@ export class PartnerMember {
   @Prop({ trim: true })
   department?: string;
 
+  // Doctors: one of the standard specializations patients filter by in the app.
+  @Prop()
+  specialization?: string;
+
   // Medical council registration — printed on prescriptions this member signs.
   @Prop({ trim: true })
   registrationNumber?: string;

@@ -285,6 +285,13 @@ import { PartnerStowService } from './lab/stow/partner-stow.service';
 import { StowController } from './lab/stow/stow.controller';
 import { TrendLink, TrendLinkSchema } from './lab/schemas/trend-link.schema';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
+import { FamilyAccess, FamilyAccessSchema } from '../core/family/schemas/family-access.schema';
+import { BillLink, BillLinkSchema } from './billshare/bill-link.schema';
+import { PartnerBillShareService } from './billshare/partner-bill-share.service';
+import {
+  PartnerBillShareController,
+  PublicBillsController,
+} from './billshare/partner-bill-share.controller';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
 import {
   PublicScansController,
@@ -337,6 +344,8 @@ import {
 } from './hospital/schemas/case-file.schema';
 import { PartnerCaseFileService } from './hospital/partner-case-file.service';
 import { PartnerVisitsService } from './visits/partner-visits.service';
+import { PartnerDepartmentsController } from './departments/partner-departments.controller';
+import { PartnerDepartmentsService } from './departments/partner-departments.service';
 import { PartnerErCardService } from './hospital/partner-er-card.service';
 import { PartnerPharmacySalesService } from './hospital/partner-pharmacy-sales.service';
 import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
@@ -445,6 +454,8 @@ import {
       { name: FhirConnection.name, schema: FhirConnectionSchema },
       { name: AnalyserMessage.name, schema: AnalyserMessageSchema },
       { name: TrendLink.name, schema: TrendLinkSchema },
+      { name: BillLink.name, schema: BillLinkSchema },
+      { name: FamilyAccess.name, schema: FamilyAccessSchema },
       { name: ScanInvite.name, schema: ScanInviteSchema },
       { name: HealthProfile.name, schema: HealthProfileSchema },
       { name: Medication.name, schema: MedicationSchema },
@@ -492,6 +503,8 @@ import {
     LisIngestController,
     StowController,
     PublicTrendsController,
+    PartnerBillShareController,
+    PublicBillsController,
     PublicCertificatesController,
     ScanInvitesController,
     PublicScansController,
@@ -501,10 +514,12 @@ import {
     PatientConsentsController,
     PartnerVisitsController,
     PatientVisitsController,
+    PartnerDepartmentsController,
   ],
   providers: [
     PartnerCaseFileService,
     PartnerVisitsService,
+    PartnerDepartmentsService,
     PartnerErCardService,
     PartnerPharmacySalesService,
     PartnerClaimFilesService,
@@ -556,6 +571,7 @@ import {
     PartnerFhirService,
     PartnerStowService,
     PartnerTrendLinksService,
+    PartnerBillShareService,
     PartnerImagingSynthesisService,
     PartnerWardsService,
     PartnerClaimsService,

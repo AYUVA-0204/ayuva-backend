@@ -1,6 +1,59 @@
 import { BadRequestException } from '@nestjs/common';
 import { identifyingText, PartnerCpdService } from './partner-cpd.service';
 
+/** A model whose find / findOne chains end in the given value. */
+const found = (value: unknown) => {
+  const chain = { sort: () => chain, exec: () => Promise.resolve(value) };
+  return { find: () => chain, findOne: () => chain } as never;
+};
+
+describe('Personal Clinical Reading Log PDF', () => {
+  const entry = (title: string, credits: number, accreditingBody = '') => ({
+    title,
+    credits,
+    accreditingBody,
+    organiser: 'Chest',
+    date: new Date('2026-12-24T00:00:00Z'),
+  });
+  const actor = {
+    userId: '64b000000000000000000001',
+    member: { fullName: 'Dr Meera Rao', registrationNumber: 'KMC 1' },
+  } as never;
+
+  it('says it is self-recorded, and never calls the hours CME, CPD or credits', async () => {
+    const service = new PartnerCpdService(
+      found([
+        entry('Bleeding on anticoagulants', 0),
+        entry('Heart failure update', 2, 'City Physicians Society'),
+        entry('Journal club', 1),
+      ]),
+      found([]),
+      found({
+        targetCredits: 10,
+        cycleStart: new Date('2026-01-01T00:00:00Z'),
+        cycleEnd: new Date('2026-12-31T00:00:00Z'),
+        council: '',
+      }),
+    );
+    const { buffer, fileName } = await service.exportPdf(actor);
+    // The builder writes plain PDF text, line by line.
+    const words = [
+      ...buffer.toString('latin1').matchAll(/\(((?:\\.|[^)])*)\) Tj/g),
+    ]
+      .map((m) => m[1])
+      .join(' ');
+    expect(fileName).toBe(
+      'Personal Clinical Reading Log and case logbook Dr Meera Rao.pdf',
+    );
+    expect(words).toContain('Personal Clinical Reading Log');
+    expect(words).toContain('3 of a goal of 10');
+    expect(words).toContain('It is not a CME or CPD certificate');
+    expect(words).toContain('No certificate: 1'); // the 0-hour reading adds no line of its own
+    expect(words).not.toMatch(/credit(?!ed)/i);
+    expect(words).not.toMatch(/accrediting body|CPD \/ CME/i);
+  });
+});
+
 describe('case logbook de-identification', () => {
   it.each([
     ['call 98765 43210 for review', 'a phone number'],

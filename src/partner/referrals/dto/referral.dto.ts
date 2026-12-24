@@ -13,6 +13,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import {
   ReferralPriority,
   ReferralStatus,
@@ -75,11 +76,7 @@ export class CreateReferralDto {
   @IsString({ each: true })
   requestedTests?: string[];
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
 }
 
 export class RespondReferralDto {

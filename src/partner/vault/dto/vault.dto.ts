@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -87,6 +88,18 @@ export class ResearchQueryDto {
   @IsString()
   @MaxLength(200)
   cursor?: string;
+}
+
+/** Medicines to check against each other: no patient, so no allergies or lab values. */
+export class DrugCheckDto {
+  @ApiProperty({ type: [String], example: ['Apixaban', 'Clopilet 75'] })
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(12)
+  @IsString({ each: true })
+  @MinLength(2, { each: true })
+  @MaxLength(120, { each: true })
+  medicines: string[];
 }
 
 export class OrderSetDiagnosisDto {

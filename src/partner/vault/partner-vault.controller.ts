@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Post,
   Put,
@@ -33,6 +34,7 @@ import {
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
 import {
+  DrugCheckDto,
   ResearchQueryDto,
   SaveOrderSetDto,
   SaveVaultNoteDto,
@@ -77,10 +79,11 @@ export class PartnerVaultController {
     private readonly cpd: PartnerCpdService,
   ) {}
 
-  // ── CPD / CME credits and the case logbook ───────────────────────────────
+  // ── Personal Clinical Reading Log and the case logbook ───────────────────
   @Get('cpd')
   @ApiOperation({
-    summary: 'My CPD / CME activities, credit target and progress this cycle',
+    summary:
+      'My Personal Clinical Reading Log: reading and learning, hours and my own goal (self-recorded, not accredited)',
   })
   cpdOverview(@PartnerCtx() a: PartnerActor) {
     return this.cpd.overview(a);
@@ -115,7 +118,8 @@ export class PartnerVaultController {
 
   @Get('cpd/export.pdf')
   @ApiOperation({
-    summary: 'CPD statement and de-identified case logbook as a PDF',
+    summary:
+      'Personal Clinical Reading Log and de-identified case logbook as a PDF',
   })
   async cpdPdf(@PartnerCtx() a: PartnerActor, @Res() res: Response) {
     sendPdf(res, await this.cpd.exportPdf(a));
@@ -245,6 +249,31 @@ export class PartnerVaultController {
   })
   research(@Query() q: ResearchQueryDto) {
     return this.vault.research(q);
+  }
+
+  @Get('pulse')
+  @ApiOperation({
+    summary:
+      'Newest guideline or trial, MHRA drug safety update and a recent Cochrane review to read',
+  })
+  pulse() {
+    return this.vault.pulse();
+  }
+
+  @Get('drug-names')
+  @ApiOperation({ summary: 'Generic and brand names the drug checker knows' })
+  drugNames() {
+    return this.vault.drugNames();
+  }
+
+  @Post('drug-check')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Serious interactions and duplicates among medicines (no patient involved)',
+  })
+  drugCheck(@Body() dto: DrugCheckDto) {
+    return this.vault.drugCheck(dto);
   }
 
   @Get('export')

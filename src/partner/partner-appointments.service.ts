@@ -110,8 +110,15 @@ export class PartnerAppointmentsService {
     });
 
     const described = await this.records.describeAppointments(filtered, slotById);
+    // In the waiting room, urgent patients come first.
+    const later = (r: (typeof described)[number]) =>
+      Number(query.scope === 'waiting' && r.triagePriority !== 'urgent');
     return described.sort(
-      (a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time),
+      (a, b) =>
+        later(a) - later(b) ||
+        a.date.localeCompare(b.date) ||
+        a.time.localeCompare(b.time) ||
+        (a.tokenNo ?? 0) - (b.tokenNo ?? 0),
     );
   }
 

@@ -19,7 +19,17 @@ import {
 } from '../../common/utils/zip';
 import { StorageService } from '../../storage/storage.service';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
-import { ResearchQueryDto, SaveVaultNoteDto } from './dto/vault.dto';
+import {
+  checkPrescription,
+  ingredientsOf,
+  KNOWN_MEDICINES,
+} from '../clinical/rx-safety';
+import {
+  DrugCheckDto,
+  ResearchQueryDto,
+  SaveVaultNoteDto,
+} from './dto/vault.dto';
+import { medicalPulse } from './pulse';
 import { searchLiterature } from './research';
 import { VaultFile, VaultFileDocument } from './schemas/vault-file.schema';
 import { VaultNote, VaultNoteDocument } from './schemas/vault-note.schema';
@@ -30,6 +40,9 @@ export const VAULT_LIMITS = {
   notes: 5000,
   importBytes: 100 * 1024 * 1024,
 };
+
+export const DRUG_CHECK_NOTE =
+  "Rule-based checks against a short list of well-known serious interactions and duplicates. No warning doesn't mean a combination is safe: check a full reference, and the patient's allergies, kidney and liver function.";
 
 /** What a file is, from its first bytes (never the name or the browser's claim). */
 export function sniffMime(buf: Buffer, name: string): string | null {
@@ -196,6 +209,38 @@ export class PartnerVaultService {
         'The literature search service is busy. Try again in a moment.',
       );
     }
+  }
+
+  /** The newest guideline, drug safety update and Cochrane read, under the search. */
+  pulse() {
+    return medicalPulse();
+  }
+
+  /** Names the drug checker knows, to complete typing and to pick medicines out of a scan. */
+  drugNames() {
+    return KNOWN_MEDICINES;
+  }
+
+  /**
+   * Medicines against each other, with the rules the prescription screen uses.
+   * No patient, so allergies, home medicines and lab limits are not part of it.
+   */
+  drugCheck(dto: DrugCheckDto) {
+    const medicines = dto.medicines.map((m) => m.trim());
+    const { warnings, unrecognised } = checkPrescription({
+      items: medicines.map((medicine) => ({ medicine })),
+      allergies: [],
+      activeMedicines: [],
+    });
+    return {
+      medicines: medicines.map((name) => ({
+        name,
+        ingredients: ingredientsOf(name),
+      })),
+      warnings,
+      unrecognised,
+      note: DRUG_CHECK_NOTE,
+    };
   }
 
   // ── Export / import ─────────────────────────────────────────────────────

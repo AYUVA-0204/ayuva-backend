@@ -15,6 +15,7 @@ import {
   ProviderStatus,
   WorkingDay,
 } from '../../core/providers/schemas/provider.schema';
+import { specialtyNames } from '../../core/providers/medical-names';
 import {
   AppointmentSlot,
   AppointmentSlotDocument,
@@ -146,7 +147,7 @@ export class AdminProvidersService {
     const provider = await this.providerModel.create({
       name: dto.name,
       type: dto.type,
-      specialty: dto.specialty,
+      specialty: specialtyNames(dto.specialty),
       locations: dto.locations,
       languages: dto.languages,
       rating: dto.rating ?? 0,
@@ -169,7 +170,8 @@ export class AdminProvidersService {
 
     if (dto.name !== undefined) provider.name = dto.name;
     if (dto.type !== undefined) provider.type = dto.type;
-    if (dto.specialty !== undefined) provider.specialty = dto.specialty;
+    if (dto.specialty !== undefined)
+      provider.specialty = specialtyNames(dto.specialty);
     if (dto.locations !== undefined) provider.locations = dto.locations;
     if (dto.languages !== undefined) provider.languages = dto.languages;
     if (dto.rating !== undefined) provider.rating = dto.rating;

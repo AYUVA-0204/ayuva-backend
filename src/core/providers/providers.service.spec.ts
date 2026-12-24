@@ -13,14 +13,18 @@ function buildService() {
     find: jest.fn(),
   };
   const taxonomyModel = {
-    find: jest.fn(),
+    find: jest.fn(() => chain([])),
+  };
+  const memberModel = {
+    distinct: jest.fn(() => chain([])),
   };
   const service = new ProvidersService(
     providerModel as any,
     slotModel as any,
     taxonomyModel as any,
+    memberModel as any,
   );
-  return { service, providerModel, slotModel, taxonomyModel };
+  return { service, providerModel, slotModel, taxonomyModel, memberModel };
 }
 
 /** Mongoose-style chain: find().select().lean().exec() / find().sort().exec(). */
@@ -55,10 +59,67 @@ describe('ProvidersService', () => {
       const filter = providerModel.find.mock.calls[0][0];
       const searchOr = filter.$and[1].$or;
       const specialtyIn = searchOr.find((m: any) => m.specialty?.$in)?.specialty.$in;
-      expect(specialtyIn.map((r: RegExp) => r.source)).toEqual(
-        expect.arrayContaining(['Cardiology', 'Cardiologist', 'Heart Scan']),
-      );
+      for (const offered of ['Cardiology', 'Cardiologist', 'Heart Scan'])
+        expect(specialtyIn.some((r: RegExp) => r.test(offered))).toBe(true);
       expect(searchOr).toContainEqual({ _id: { $in: [clinicId] } });
+    });
+
+    /** Which of these specialties a filter on the app's search page finds. */
+    async function found(specialty: string, offered: string[]) {
+      const t = buildService();
+      t.providerModel.find.mockReturnValue(chain([]));
+      await t.service.findAll({ specialty } as any, VALID_ID);
+      const or = t.providerModel.find.mock.calls[0][0].$and[1].$or;
+      const patterns: RegExp[] = or.flatMap((m: any) =>
+        m.specialty ? (m.specialty.$in ?? [m.specialty]) : [],
+      );
+      return {
+        ...t,
+        or,
+        names: offered.filter((o) => patterns.some((p) => p.test(o))),
+      };
+    }
+
+    it("doesn't take a neurologist for a urologist, or a dentist for ENT", async () => {
+      const offered = ['Urology', 'Neurologist', 'ENT', 'Dentist'];
+      expect((await found('Urologist', offered)).names).toEqual(['Urology']);
+      expect((await found('ENT', offered)).names).toEqual(['ENT']);
+    });
+
+    it.each([
+      ['ENT', 'Smile Dental', false],
+      ['ENT', 'Sound ENT Clinic', true],
+      ['care', 'LifeCare Hospital', true],
+    ])('a search for %p finds a clinic called %p: %p', async (query, name, yes) => {
+      const { service, providerModel } = buildService();
+      providerModel.find.mockReturnValue(chain([]));
+      await service.findAll({ query } as any, VALID_ID);
+      const [byName] = providerModel.find.mock.calls[0][0].$and[1].$or;
+      expect(byName.name.test(name)).toBe(yes);
+    });
+
+    it('finds hospitals by department and by the specialists on their staff', async () => {
+      const hospitalId = new Types.ObjectId();
+      const { service, providerModel, memberModel } = buildService();
+      providerModel.find.mockReturnValue(chain([]));
+      memberModel.distinct.mockReturnValue(chain([hospitalId]));
+
+      await service.findAll({ specialty: 'Cardiologist' } as any, VALID_ID);
+
+      expect(memberModel.distinct).toHaveBeenCalledWith('providerId', {
+        status: 'active',
+        specialization: { $in: ['Cardiologist'] },
+      });
+      const or = providerModel.find.mock.calls[0][0].$and[1].$or;
+      expect(or).toContainEqual({ _id: { $in: [hospitalId] } });
+      const departments = or.find((m: any) => m.departments).departments.$in;
+      expect(departments.some((r: RegExp) => r.test('Cardiology'))).toBe(true);
+    });
+
+    it('keeps the category chips to that type of provider', async () => {
+      const { or, memberModel } = await found('GP', []);
+      expect(or).toHaveLength(2);
+      expect(memberModel.distinct).not.toHaveBeenCalled();
     });
 
     it('does not expand very short search text', async () => {

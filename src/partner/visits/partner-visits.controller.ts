@@ -22,6 +22,7 @@ import { UserRole } from '../../core/users/schemas/user.schema';
 import {
   PartnerCtx,
   PartnerPermGuard,
+  RequireAnyPerm,
   RequirePerm,
 } from '../rbac/partner-perm.guard';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
@@ -78,14 +79,16 @@ export class PartnerVisitsController {
     return this.visits.checkIn(a, id, dto);
   }
 
+  // A hospital's administrator charts vitals (TELEMETRY_RECORD) without
+  // reading the record, so the allergies stay with the clinical roles.
   @Get(':id/vitals')
-  @RequirePerm(Perm.RECORDS_VIEW)
+  @RequireAnyPerm(Perm.RECORDS_VIEW, Perm.TELEMETRY_RECORD)
   vitals(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
     return this.visits.vitals(a, id);
   }
 
   @Put(':id/vitals')
-  @RequirePerm(Perm.RECORDS_VIEW)
+  @RequireAnyPerm(Perm.RECORDS_VIEW, Perm.TELEMETRY_RECORD)
   @ApiOperation({ summary: 'Record vitals and send the patient to the doctor' })
   saveVitals(
     @PartnerCtx() a: PartnerActor,
@@ -93,6 +96,19 @@ export class PartnerVisitsController {
     @Body() dto: SaveVitalsDto,
   ) {
     return this.visits.saveVitals(a, id, dto);
+  }
+
+  @Get(':id/vitals.pdf')
+  @RequireAnyPerm(Perm.RECORDS_VIEW, Perm.TELEMETRY_RECORD)
+  @ApiOperation({
+    summary: 'The pre-consultation form, blank until vitals are recorded',
+  })
+  async vitalsPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.visits.intakeFormPdf(a, id));
   }
 
   @Get(':id/file.pdf')

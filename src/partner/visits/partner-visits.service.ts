@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -35,7 +36,7 @@ import {
 } from '../hospital/schemas/telemetry.schema';
 import { PartnerAppointmentsService } from '../partner-appointments.service';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
-import { OrgType, StaffRole } from '../rbac/partner-permissions';
+import { OrgType, Perm, StaffRole } from '../rbac/partner-permissions';
 import {
   MemberStatus,
   PartnerMember,
@@ -308,7 +309,7 @@ export class PartnerVisitsService {
   async vitals(actor: PartnerActor, id: string) {
     const { appointment: a } = await this.appointments.load(actor.userId, id);
     const v = await this.vitalsModel.findOne({ appointmentId: a._id }).exec();
-    return { appointmentId: a.id as string, vitals: v ? visitView(v) : null };
+    return this.vitalsView(a, v);
   }
 
   /** Saves the readings and sends the patient on to the doctor. Can be corrected until the visit ends. */
@@ -318,7 +319,8 @@ export class PartnerVisitsService {
       throw new BadRequestException(
         'Vitals are taken between check-in and the end of the visit',
       );
-    const { noKnownAllergies, newAllergies, complaint, ...readings } = dto;
+    const { noKnownAllergies, newAllergies, complaint, priority, ...readings } =
+      dto;
     const taken = Object.fromEntries(
       Object.entries(readings).filter(([, v]) => v !== undefined),
     );
@@ -328,6 +330,8 @@ export class PartnerVisitsService {
       throw new BadRequestException('Enter both blood pressure numbers');
     const patientId = a.patientId.toString();
     const added = (newAllergies ?? []).map((s) => s.trim()).filter(Boolean);
+    if ((added.length || noKnownAllergies) && !this.readsRecord(actor))
+      throw new ForbiddenException('Allergies are recorded by clinical staff');
     if (added.length) {
       const { recorded } = await this.safety.alerts(actor, patientId);
       const known = new Set(recorded.map((r) => r.substance?.toLowerCase()));
@@ -352,58 +356,98 @@ export class PartnerVisitsService {
         { upsert: true, returnDocument: 'after' },
       )
       .exec();
-    const first = !a.vitalsAt;
+    // The doctor hears once, and again if the patient turns out to be urgent.
+    const nowUrgent = priority === 'urgent' && a.triagePriority !== 'urgent';
+    const tell = !a.vitalsAt || nowUrgent;
+    if (priority) a.triagePriority = priority;
     a.vitalsAt = new Date();
     await a.save();
-    if (first) await this.tellDoctor(a);
+    if (tell) await this.tellDoctor(a);
     await this.appointments.one(
       actor.userId,
       id,
       AuditAction.PARTNER_APPOINTMENT_UPDATE,
-      'vitals',
+      nowUrgent ? 'vitals_urgent' : 'vitals',
     );
-    return { appointmentId: a.id as string, vitals: visitView(v) };
+    return this.vitalsView(a, v);
+  }
+
+  /** The nurse's form on paper: filled in, or blank to write on until vitals are recorded. */
+  async intakeFormPdf(actor: PartnerActor, id: string) {
+    const { appointment: a } = await this.appointments.load(actor.userId, id);
+    const details = await this.printDetails(actor, a);
+    const buffer = this.documents.intakeFormPdf(
+      details,
+      actor.provider,
+      await this.documents.brand(actor.provider),
+    );
+    return {
+      buffer,
+      fileName: `Pre-consultation ${details.patientName}.pdf`,
+    };
   }
 
   async visitFilePdf(actor: PartnerActor, id: string) {
     const { appointment: a } = await this.appointments.load(actor.userId, id);
-    const patientId = a.patientId.toString();
-    const patient = await this.patients.assertLinked(actor, patientId);
-    const [v, desk, alerts, note] = await Promise.all([
-      this.vitalsModel.findOne({ appointmentId: a._id }).exec(),
-      this.desk.details(actor.provider._id, a.patientId),
-      this.safety.alerts(actor, patientId),
+    const [details, note] = await Promise.all([
+      this.printDetails(actor, a),
       this.noteModel
         .findOne({ appointmentId: a._id, signedAt: { $ne: null } })
         .sort({ signedAt: -1 })
         .exec(),
     ]);
-    const allergies = [
-      ...alerts.recorded.map((r) => r.substance ?? ''),
-      ...alerts.patientReported,
-    ].filter(Boolean);
     const buffer = this.documents.visitFilePdf(
-      {
-        visit: a,
-        patientName: patient.fullName,
-        ageGender:
-          [
-            desk.age && `${desk.age} y`,
-            desk.gender && desk.gender[0].toUpperCase() + desk.gender.slice(1),
-          ]
-            .filter(Boolean)
-            .join(' · ') || '—',
-        hospitalNo: desk.hospitalNo ?? '—',
-        allergies:
-          allergies.join(', ') ||
-          (alerts.noKnownAllergies ? 'No known allergies' : 'Not recorded'),
-        vitals: v ? visitView(v) : null,
-        note,
-      },
+      { ...details, note },
       actor.provider,
       await this.documents.brand(actor.provider),
     );
-    return { buffer, fileName: `Visit ${patient.fullName}.pdf` };
+    return { buffer, fileName: `Visit ${details.patientName}.pdf` };
+  }
+
+  /** Who the visit is for and what was measured. Allergies are for the clinical roles only. */
+  private async printDetails(actor: PartnerActor, a: AppointmentDocument) {
+    const patientId = a.patientId.toString();
+    const patient = await this.patients.assertLinked(actor, patientId);
+    const [v, desk, alerts] = await Promise.all([
+      this.vitalsModel.findOne({ appointmentId: a._id }).exec(),
+      this.desk.details(actor.provider._id, a.patientId),
+      this.readsRecord(actor) ? this.safety.alerts(actor, patientId) : null,
+    ]);
+    const allergies = alerts
+      ? [
+          ...alerts.recorded.map((r) => r.substance ?? ''),
+          ...alerts.patientReported,
+        ]
+          .filter(Boolean)
+          .join(', ') ||
+        (alerts.noKnownAllergies ? 'No known allergies' : 'Not recorded')
+      : 'Restricted to clinical staff';
+    return {
+      visit: a,
+      patientName: patient.fullName,
+      ageGender:
+        [
+          desk.age && `${desk.age} y`,
+          desk.gender && desk.gender[0].toUpperCase() + desk.gender.slice(1),
+        ]
+          .filter(Boolean)
+          .join(' · ') || '—',
+      hospitalNo: desk.hospitalNo ?? '—',
+      allergies,
+      vitals: v ? visitView(v) : null,
+    };
+  }
+
+  private vitalsView(a: AppointmentDocument, v: VisitVitalsDocument | null) {
+    return {
+      appointmentId: a.id as string,
+      priority: a.triagePriority ?? 'normal',
+      vitals: v ? visitView(v) : null,
+    };
+  }
+
+  private readsRecord(actor: PartnerActor) {
+    return actor.permissions.includes(Perm.RECORDS_VIEW);
   }
 
   /** OPD Token & Walk-In Registration Slip (A4 PDF with letterhead). */
@@ -636,13 +680,15 @@ export class PartnerVisitsService {
   private async tellDoctor(a: AppointmentDocument) {
     const m = await this.assigned(a);
     if (!m) return;
+    const title =
+      a.triagePriority === 'urgent' ? 'Urgent patient ready' : 'Patient ready';
     await this.notifications
       .create(m.userId.toString(), {
         trigger: 'partner_visit_ready',
         category: 'general',
-        title: 'Patient ready',
+        title,
         message: `Token ${a.tokenNo ?? '—'} is ready to be seen.`,
-        lockScreenText: 'Patient ready',
+        lockScreenText: title,
         actionLabel: 'Open',
         actionRoute: '/partner/appointments',
         actionParams: { appointmentId: a.id as string },

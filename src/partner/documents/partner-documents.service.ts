@@ -72,6 +72,16 @@ export interface VaultDelivery {
   };
 }
 
+/** An outpatient visit as its print-outs need it. */
+export interface VisitPrint {
+  visit: AppointmentDocument;
+  patientName: string;
+  ageGender: string;
+  hospitalNo: string;
+  allergies: string;
+  vitals: VisitView | null;
+}
+
 /** The client's regulatory wording, printed on every clinical PDF (and shown in the portal and app). */
 export const AI_SUPPORT_DISCLAIMER =
   'Ayuva AI acts strictly as an operational support gateway. All clinical diagnostics, drug selections, and verification signatures represent supportive insights and require direct human clinician validation before release.';
@@ -1436,26 +1446,45 @@ export class PartnerDocumentsService {
       .build();
   }
 
-  /** One outpatient visit on paper: who, vitals, complaint, and the doctor's note once signed. */
-  visitFilePdf(
-    f: {
-      visit: AppointmentDocument;
-      patientName: string;
-      ageGender: string;
-      hospitalNo: string;
-      allergies: string;
-      vitals: VisitView | null;
-      note: ConsultationNoteDocument | null;
-    },
+  /** The nurse's form before the consultation. Without vitals it prints blank, to fill in by hand. */
+  intakeFormPdf(
+    f: VisitPrint,
     provider: ProviderDocument,
     brand?: DocBrand,
   ): Buffer {
+    const v = f.vitals;
+    const urgent = f.visit.triagePriority === 'urgent';
+    const pdf = this.visitHead('Pre-consultation form', f, provider, brand, [
+      'Triage priority',
+      v ? (urgent ? 'URGENT' : 'Normal') : '[  ] Normal     [  ] Urgent',
+    ]);
+    this.vitalSigns(pdf, v);
+    pdf.heading('Chief complaint / reason for visit');
+    if (v) pdf.text(v.complaint || '—');
+    else pdf.space(18).hr().space(18).hr().space(18).hr();
+    pdf.signature(
+      v
+        ? [v.byName, `Recorded ${fmtDateTime(new Date(v.at))}`]
+        : ['Recorded by', 'Name, signature and time'],
+    ).space(10);
+    return this.foot(pdf, provider)
+      .footer('Confidential medical record.')
+      .build();
+  }
+
+  private visitHead(
+    label: string,
+    f: VisitPrint,
+    provider: ProviderDocument,
+    brand: DocBrand | undefined,
+    last: [string, string],
+  ) {
     const a = f.visit;
-    const pdf = this.head(
-      new PdfBuilder({ title: `Visit ${f.patientName}` }),
+    return this.head(
+      new PdfBuilder({ title: `${label} ${f.patientName}` }),
       provider,
       brand,
-      { label: 'Visit file', right: a.tokenNo ? `Token ${a.tokenNo}` : '' },
+      { label, right: a.tokenNo ? `Token ${a.tokenNo}` : '' },
     ).keyValues(
       [
         ['Patient', f.patientName],
@@ -1465,42 +1494,64 @@ export class PartnerDocumentsService {
         ['Doctor', a.assignedName ?? '—'],
         ['Department', a.department ?? '—'],
         ['Allergies', f.allergies],
-        [
-          'Fee',
-          a.fee
-            ? `Rs. ${a.fee}, ${a.receiptNo ? `paid (${a.receiptNo})` : 'not paid'}`
-            : '—',
-        ],
+        last,
       ],
       2,
     );
-    const v = f.vitals;
-    pdf.heading('Vital signs');
-    if (v) {
-      const unit = (n: number | null, u: string) =>
-        n === null ? '—' : `${n} ${u}`;
-      pdf.keyValues(
+  }
+
+  /** The readings, or lines to write them on. */
+  private vitalSigns(pdf: PdfBuilder, v: VisitView | null) {
+    const unit = (n: number | string | null | undefined, u: string) =>
+      v ? (n ? `${n} ${u}` : '—') : `____________ ${u}`;
+    pdf.heading('Vital signs').keyValues(
+      [
         [
-          [
-            'Blood pressure',
-            v.systolic ? `${v.systolic}/${v.diastolic} mmHg` : '—',
-          ],
-          ['Pulse', unit(v.pulse, 'bpm')],
-          ['SpO2', unit(v.spo2, '%')],
-          ['Temperature', unit(v.tempC, '°C')],
-          ['Height', unit(v.heightCm, 'cm')],
-          ['Weight', unit(v.weightKg, 'kg')],
-          ['BMI', v.bmi === null ? '—' : String(v.bmi)],
-          ['Blood sugar (random)', unit(v.sugar, 'mg/dL')],
+          'Blood pressure',
+          unit(v?.systolic && `${v.systolic}/${v.diastolic}`, 'mmHg'),
         ],
-        2,
-      );
+        ['Pulse', unit(v?.pulse, 'bpm')],
+        ['SpO2', unit(v?.spo2, '%')],
+        [
+          'Temperature',
+          v?.tempC
+            ? `${v.tempC} °C (${Math.round(v.tempC * 18 + 320) / 10} °F)`
+            : unit(null, '°C / °F'),
+        ],
+        ['Height', unit(v?.heightCm, 'cm')],
+        ['Weight', unit(v?.weightKg, 'kg')],
+        ['BMI', unit(v?.bmi, 'kg/m²')],
+        ['Blood sugar (random)', unit(v?.sugar, 'mg/dL')],
+      ],
+      2,
+    );
+  }
+
+  /** One outpatient visit on paper: who, vitals, complaint, and the doctor's note once signed. */
+  visitFilePdf(
+    f: VisitPrint & { note: ConsultationNoteDocument | null },
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const a = f.visit;
+    const pdf = this.visitHead('Visit file', f, provider, brand, [
+      'Fee',
+      a.fee
+        ? `Rs. ${a.fee}, ${a.receiptNo ? `paid (${a.receiptNo})` : 'not paid'}`
+        : '—',
+    ]);
+    const v = f.vitals;
+    if (v) {
+      this.vitalSigns(pdf, v);
       pdf.text(`Taken by ${v.byName}, ${fmtDateTime(new Date(v.at))}`, {
         size: 8.5,
         color: pdf.colors.muted,
       });
       if (v.complaint) pdf.heading('Complaint').text(v.complaint);
-    } else pdf.text('Not taken yet.', { color: pdf.colors.muted });
+    } else
+      pdf
+        .heading('Vital signs')
+        .text('Not taken yet.', { color: pdf.colors.muted });
     const s = f.note?.sections;
     if (s)
       for (const [title, text] of [

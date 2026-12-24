@@ -127,6 +127,8 @@ export enum AuditAction {
   PARTNER_ASSET_UPDATE = 'partner_asset_update',
   PARTNER_ER_UPDATE = 'partner_er_update',
   PARTNER_OT_UPDATE = 'partner_ot_update',
+  // A patient wheeled into theatre before the pre-op checklist was complete.
+  PARTNER_OT_OVERRIDE = 'partner_ot_override',
   PARTNER_LIS_UPDATE = 'partner_lis_update',
   PARTNER_ALLERGY_UPDATE = 'partner_allergy_update',
   PARTNER_CASE_MESSAGE = 'partner_case_message',
@@ -135,6 +137,8 @@ export enum AuditAction {
   PARTNER_LAB_ANALYSER = 'partner_lab_analyser',
   // A doctor exporting or importing their own vault (notes and files leave or arrive).
   PARTNER_VAULT_TRANSFER = 'partner_vault_transfer',
+  // A bill or receipt sent to the patient's app or email, or a link made for it.
+  PARTNER_BILL_SHARED = 'partner_bill_shared',
   // A video consultation opened or ended (no audio or video is kept).
   PARTNER_TELECONSULT = 'partner_teleconsult',
   FAMILY_PROFILE_UPDATE = 'family_profile_update',

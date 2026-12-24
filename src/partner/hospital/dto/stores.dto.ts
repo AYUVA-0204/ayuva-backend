@@ -20,6 +20,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import {
   CENTRAL_CATEGORIES,
   DRUG_SCHEDULES,
@@ -623,12 +624,7 @@ export class CreateAssetDto {
   @IsOptional()
   @IsIn(ASSET_CATEGORIES)
   category?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)
@@ -703,12 +699,7 @@ export class UpdateAssetDto {
   @IsOptional()
   @IsIn(ASSET_CATEGORIES)
   category?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)

@@ -17,6 +17,9 @@ export enum AppointmentStatus {
   DISPUTED = 'disputed',
 }
 
+export const TRIAGE_PRIORITIES = ['normal', 'urgent'] as const;
+export type TriagePriority = (typeof TRIAGE_PRIORITIES)[number];
+
 export type AppointmentDocument = HydratedDocument<Appointment>;
 
 @Schema({ timestamps: true })
@@ -123,6 +126,10 @@ export class Appointment {
   // The nurse has taken vitals: ready for the doctor.
   @Prop()
   vitalsAt?: Date;
+
+  // The nurse's triage when taking vitals: urgent patients are seen first.
+  @Prop({ type: String, enum: TRIAGE_PRIORITIES })
+  triagePriority?: TriagePriority;
 
   // Department the visit is booked under — drives department analytics.
   @Prop()

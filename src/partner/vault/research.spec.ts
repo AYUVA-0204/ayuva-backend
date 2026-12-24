@@ -1,4 +1,9 @@
-import { mapResult, researchUrl, searchLiterature } from './research';
+import {
+  focusedQuery,
+  mapResult,
+  researchUrl,
+  searchLiterature,
+} from './research';
 import { sniffMime } from './partner-vault.service';
 
 describe('literature search', () => {
@@ -58,6 +63,80 @@ describe('literature search', () => {
     expect(hit.abstract).toBe(
       'Rationale: Diabetes is a risk factor. Objectives: To assess DPP-4 inhibitors.',
     );
+  });
+
+  it.each([
+    [
+      'hypertension combination therapy',
+      'TITLE_ABS:hypertension AND TITLE_ABS:combination AND TITLE_ABS:therapy',
+    ],
+    // Spoken as a question, by voice.
+    [
+      'What is the best duration of DAPT after PCI?',
+      'TITLE_ABS:duration AND TITLE_ABS:DAPT AND TITLE_ABS:PCI',
+    ],
+    ['ICS/LABA, asthma', 'TITLE_ABS:"ICS/LABA" AND TITLE_ABS:asthma'],
+    [
+      '"septic shock" steroids',
+      'TITLE_ABS:"septic shock" AND TITLE_ABS:steroids',
+    ],
+    // The doctor's own query goes as written; filler alone narrows nothing.
+    ['TITLE:sepsis', null],
+    ['sepsis OR "septic shock"', null],
+    ['what is the', null],
+  ])('looks for plain words in titles and abstracts: %s', (typed, query) => {
+    expect(focusedQuery(typed)).toBe(query);
+  });
+
+  it('widens to the full text only when titles and abstracts have nothing, on every page', async () => {
+    const asked: URLSearchParams[] = [];
+    const answers =
+      (narrowHits: number): typeof fetch =>
+      (input) => {
+        const params = new URL(
+          input instanceof Request ? input.url : String(input),
+        ).searchParams;
+        asked.push(params);
+        const narrow = params.get('query')?.includes('TITLE_ABS');
+        const n = narrow ? narrowHits : 40;
+        return Promise.resolve(
+          Response.json({
+            hitCount: n,
+            nextCursorMark: n > 10 ? 'NEXT' : '*',
+            resultList: {
+              result: Array.from({ length: Math.min(n, 10) }, (_, i) => ({
+                id: String(i),
+                title: `Hit ${i}.`,
+              })),
+            },
+          }),
+        );
+      };
+    const first = await searchLiterature(
+      'rare thing',
+      'all',
+      undefined,
+      answers(0),
+    );
+    expect(asked.map((p) => p.get('query'))).toEqual([
+      'TITLE_ABS:rare AND TITLE_ABS:thing',
+      'rare thing',
+    ]);
+    expect(first).toMatchObject({ hitCount: 40, nextCursor: 'wide:NEXT' });
+    asked.length = 0;
+    await searchLiterature('rare thing', 'all', 'wide:NEXT', answers(0));
+    expect(asked).toHaveLength(1);
+    expect(asked[0].get('query')).toBe('rare thing');
+    expect(asked[0].get('cursorMark')).toBe('NEXT');
+    asked.length = 0;
+    const narrow = await searchLiterature(
+      'common thing',
+      'all',
+      undefined,
+      answers(25),
+    );
+    expect(asked).toHaveLength(1);
+    expect(narrow).toMatchObject({ hitCount: 25, nextCursor: 'NEXT' });
   });
 
   it('falls back to PubMed when Europe PMC is unavailable', async () => {

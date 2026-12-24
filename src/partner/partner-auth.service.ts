@@ -15,6 +15,7 @@ import {
   ProviderDocument,
   ProviderStatus,
 } from '../core/providers/schemas/provider.schema';
+import { specialtyNames } from '../core/providers/medical-names';
 import {
   ShareOrganisation,
   ShareOrganisationDocument,
@@ -67,7 +68,7 @@ export class PartnerAuthService {
     const provider = await this.providerModel.create({
       name: dto.organisationName,
       type: dto.type,
-      specialty: dto.specialty,
+      specialty: specialtyNames(dto.specialty),
       email,
       phone: dto.phone,
       registrationNumber: dto.registrationNumber,

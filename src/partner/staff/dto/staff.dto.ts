@@ -20,6 +20,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { SPECIALIZATION_NAMES } from '../../../core/providers/medical-names';
 import { WorkingDay } from '../../../core/providers/schemas/provider.schema';
 import { IsStrongPassword } from '../../../common/validators/is-strong-password.decorator';
 import { StaffRole } from '../../rbac/partner-permissions';
@@ -59,12 +60,20 @@ export class InviteStaffDto {
   @ApiPropertyOptional({
     example: 'Cardiology',
     description:
-      "Primary department, from the organisation's list — required for hospitals",
+      "Primary department, from the standard list or the organisation's own — required for hospitals",
   })
   @IsOptional()
   @IsString()
   @MaxLength(80)
   department?: string;
+
+  @ApiPropertyOptional({
+    enum: SPECIALIZATION_NAMES,
+    description: 'Doctors: what patients find them by in the app',
+  })
+  @IsOptional()
+  @IsIn(SPECIALIZATION_NAMES)
+  specialization?: string;
 
   @ApiPropertyOptional({
     description: 'E.164, used for SMS alerts',
@@ -109,6 +118,14 @@ export class UpdateStaffDto {
   @IsString()
   @MaxLength(80)
   department?: string;
+
+  @ApiPropertyOptional({
+    enum: SPECIALIZATION_NAMES,
+    description: 'Doctors only; empty clears it',
+  })
+  @IsOptional()
+  @IsIn(['', ...SPECIALIZATION_NAMES])
+  specialization?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
