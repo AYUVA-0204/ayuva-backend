@@ -148,6 +148,9 @@ export enum AuditAction {
   REPORT_DISPATCHED = 'report_dispatched',
   REPORT_LINK_OPENED = 'report_link_opened',
   PARTNER_IMAGING_MEASUREMENT = 'partner_imaging_measurement',
+  PARTNER_BLOOD_BANK = 'partner_blood_bank',
+  // A bag refused at cross-match or at the bedside because it was the wrong one.
+  PARTNER_BLOOD_MISMATCH = 'partner_blood_mismatch',
 }
 
 export type AuditLogDocument = HydratedDocument<AuditLog>;

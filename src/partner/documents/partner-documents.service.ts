@@ -1,3 +1,4 @@
+import type { BloodInvoiceDocument } from '../blood-bank/schemas/blood-bank.schema';
 import type { BillPaymentDocument } from '../hospital/schemas/bill-payment.schema';
 import type { TransactionDocument } from '../../core/payments/schemas/transaction.schema';
 import type { InsuranceClaimDocument } from '../hospital/schemas/insurance-claim.schema';
@@ -1202,6 +1203,61 @@ export class PartnerDocumentsService {
       );
     return this.foot(pdf, provider)
       .footer('Issued by the hospital pharmacy via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** The bill to another hospital for blood sent to it. */
+  bloodInvoicePdf(
+    i: BloodInvoiceDocument,
+    provider: ProviderDocument,
+    brand: DocBrand | undefined,
+    licenceNo: string,
+  ): Buffer {
+    const rs = (n: number) => `Rs. ${n.toFixed(2)}`;
+    const h = i.hospital;
+    const pdf = this.head(
+      new PdfBuilder({ title: `Invoice ${i.invoiceNo}` }),
+      provider,
+      brand,
+      {
+        label: i.voidedAt ? 'Blood bank invoice (void)' : 'Blood bank invoice',
+        right: i.invoiceNo,
+      },
+    )
+      .keyValues(
+        [
+          ['Billed to', h.name],
+          ['Date', fmtDateTime(i.createdAt)],
+          [
+            'Contact',
+            [h.contactName, h.phone].filter(Boolean).join(', ') || '—',
+          ],
+          ['Request', i.requestNo],
+          ['GSTIN', h.gstin || '—'],
+          ['Patient', i.patientRef || '—'],
+          ['Blood bank licence', licenceNo || '—'],
+          [
+            'Payment',
+            i.voidedAt
+              ? 'Void'
+              : i.payment
+                ? `Paid ${fmtDate(i.payment.at)}, ${i.payment.method.replace('_', ' ')}`
+                : 'To be paid',
+          ],
+        ],
+        2,
+      )
+      .heading('Blood and services')
+      .table(
+        [
+          { header: 'Item', width: 0.75 },
+          { header: 'Amount', width: 0.25, align: 'right' },
+        ],
+        i.lines.map((l) => [l.name, rs(l.amount)]),
+      )
+      .keyValues([['Total', rs(i.total)]], 1);
+    return this.foot(pdf, provider)
+      .footer('Issued by the blood bank via Ayuva Partner Portal.')
       .build();
   }
 

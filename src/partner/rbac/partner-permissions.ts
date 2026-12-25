@@ -95,6 +95,12 @@ export enum Perm {
   TELEMETRY_RECORD = 'telemetry.record',
   // Registering monitors and their keys; shows no patient data.
   TELEMETRY_MANAGE = 'telemetry.manage',
+  // Blood bank stock, storage temperatures and requests.
+  BLOOD_VIEW = 'blood.view',
+  // Asking for blood, the bedside check and logging a transfusion (clinical staff).
+  BLOOD_REQUEST = 'blood.request',
+  // Donors and their screening results, cross-match, issue and dispatch.
+  BLOOD_MANAGE = 'blood.manage',
 }
 
 const ALL = Object.values(Perm);
@@ -125,6 +131,9 @@ const ORG_SCOPED: Partial<Record<Perm, OrgType[]>> = {
   [Perm.TELEMETRY_VIEW]: [OrgType.HOSPITAL],
   [Perm.TELEMETRY_RECORD]: [OrgType.HOSPITAL],
   [Perm.TELEMETRY_MANAGE]: [OrgType.HOSPITAL],
+  [Perm.BLOOD_VIEW]: [OrgType.HOSPITAL],
+  [Perm.BLOOD_REQUEST]: [OrgType.HOSPITAL],
+  [Perm.BLOOD_MANAGE]: [OrgType.HOSPITAL],
   // Clinicians write notes and prescriptions; a lab issues reports instead.
   [Perm.CLINICAL_WRITE]: [OrgType.CLINIC, OrgType.HOSPITAL],
 };
@@ -209,6 +218,8 @@ const MATRIX: Record<OrgType, Record<StaffRole, Perm[]>> = {
       P.LIS_VERIFY,
       P.TELEMETRY_VIEW,
       P.TELEMETRY_RECORD,
+      P.BLOOD_VIEW,
+      P.BLOOD_REQUEST,
     ],
     [StaffRole.NURSE]: [
       P.DASHBOARD,
@@ -229,6 +240,8 @@ const MATRIX: Record<OrgType, Record<StaffRole, Perm[]>> = {
       P.LIS_MANAGE,
       P.TELEMETRY_VIEW,
       P.TELEMETRY_RECORD,
+      P.BLOOD_VIEW,
+      P.BLOOD_REQUEST,
     ],
     [StaffRole.RECEPTIONIST]: [
       P.DASHBOARD,
@@ -251,7 +264,7 @@ const MATRIX: Record<OrgType, Record<StaffRole, Perm[]>> = {
       P.ANALYTICS,
       P.PATIENTS_VIEW,
     ],
-    // Biomedical / stores technicians run central supply and equipment upkeep.
+    // Technicians run central supply, equipment upkeep, the lab bench and the blood bank.
     [StaffRole.TECHNICIAN]: [
       P.DASHBOARD,
       P.WARDS_VIEW,
@@ -263,6 +276,8 @@ const MATRIX: Record<OrgType, Record<StaffRole, Perm[]>> = {
       P.LIS_VIEW,
       P.LIS_MANAGE,
       P.TELEMETRY_MANAGE,
+      P.BLOOD_VIEW,
+      P.BLOOD_MANAGE,
     ],
     [StaffRole.PHARMACIST]: [
       P.DASHBOARD,

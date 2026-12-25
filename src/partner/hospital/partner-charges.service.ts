@@ -286,6 +286,43 @@ export class PartnerChargesService {
     return c._id;
   }
 
+  /** A transfused bag's cross-match and component fee, once per bag. */
+  async addBloodLines(
+    actor: PartnerActor,
+    admissionId: Types.ObjectId,
+    bagNo: string,
+    lines: { name: string; category: string; price: number }[],
+  ): Promise<void> {
+    const note = `Blood bag ${bagNo}`;
+    const a = await this.loadAdmission(actor, admissionId.toString());
+    const once = {
+      providerId: actor.provider._id,
+      admissionId: a._id,
+      note,
+      voidedAt: { $exists: false },
+    };
+    if (await this.chargeModel.exists(once)) return;
+    await this.chargeModel.insertMany(
+      lines.map((l) => ({
+        providerId: actor.provider._id,
+        admissionId: a._id,
+        patientId: a.patientId,
+        name: l.name,
+        category: l.category,
+        unit: 'each',
+        quantity: 1,
+        unitPrice: l.price,
+        // No GST on human blood and its components (HSN 3002).
+        taxPct: 0,
+        ...chargeMoney(l.price, 1, 0),
+        givenAt: new Date(),
+        note,
+        addedByMemberId: actor.member._id,
+        addedByName: actor.member.fullName,
+      })),
+    );
+  }
+
   /** Auto-posts in-house lab / scan charges for an inpatient sample using Settings -> Service prices. */
   async addLisCharges(
     actor: PartnerActor,

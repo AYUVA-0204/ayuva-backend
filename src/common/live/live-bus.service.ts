@@ -18,6 +18,7 @@ export type LiveTopic =
   | 'pharmacy'
   | 'assets'
   | 'lab'
+  | 'blood'
   | 'shares';
 
 export interface LiveEvent {

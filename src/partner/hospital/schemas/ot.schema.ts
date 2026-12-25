@@ -57,6 +57,8 @@ export const OtPersonSchema = SchemaFactory.createForClass(OtPerson);
 export class OtTick {
   @Prop({ required: true }) at: Date;
   @Prop() byName?: string;
+  // Ticked by the blood bank when the bags were ready, not by hand.
+  @Prop() auto?: boolean;
 }
 export const OtTickSchema = SchemaFactory.createForClass(OtTick);
 

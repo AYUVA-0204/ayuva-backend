@@ -1,4 +1,8 @@
 import {
+  BloodRequestsService,
+  type CaseBlood,
+} from '../blood-bank/blood-requests.service';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -142,6 +146,7 @@ interface OtCaseExtra {
     at: string | null;
   } | null;
   imagingOrderId?: string | null;
+  blood?: CaseBlood[];
 }
 
 const hhmm = (d: Date) => {
@@ -178,6 +183,7 @@ export class PartnerOtService {
     private readonly live: LiveBus,
     private readonly documents: PartnerDocumentsService,
     private readonly audit: AuditLogService,
+    private readonly blood: BloodRequestsService,
   ) {}
 
   // ── Theatres ──────────────────────────────────────────────────────────────
@@ -279,6 +285,10 @@ export class PartnerOtService {
         a.patientId ? [[a._id.toString(), a.patientId.toString()]] : [],
       ),
     );
+    const blood = await this.blood.forCases(
+      actor.provider._id,
+      cases.map((c) => c._id),
+    );
     return {
       rooms: await this.rooms(actor),
       cases: cases.map((c) =>
@@ -288,6 +298,7 @@ export class PartnerOtService {
             (c.admissionId
               ? (admPatient.get(c.admissionId.toString()) ?? null)
               : null),
+          blood: blood.get(c.id),
         }),
       ),
     };
@@ -1093,6 +1104,10 @@ export class PartnerOtService {
           .exec()
       : null;
     const pid = c.patientId ?? adm?.patientId ?? null;
+    const blood =
+      (await this.blood.forCases(actor.provider._id, [c._id])).get(
+        c._id.toString(),
+      ) ?? [];
     let bloodGroup: string | null = null;
     // What the desk was told on admission, for a patient without an Ayuva account.
     const allergies = listed(adm?.allergies?.split(/[,;]+/));
@@ -1136,6 +1151,7 @@ export class PartnerOtService {
       allergies: [...new Set(allergies)],
       noKnownAllergies: allergies.length ? null : noKnownAllergies,
       imagingOrderId,
+      blood,
     };
   }
 
@@ -1196,6 +1212,7 @@ export class PartnerOtService {
       allergies: extra?.allergies ?? [],
       noKnownAllergies: extra?.noKnownAllergies ?? null,
       imagingOrderId: extra?.imagingOrderId ?? null,
+      blood: extra?.blood ?? [],
       admissionId: c.admissionId?.toString() ?? null,
       admissionNo: c.admissionNo ?? null,
       procedure: c.procedure,

@@ -1,4 +1,9 @@
 import { Module } from '@nestjs/common';
+import {
+  BLOOD_BANK_CONTROLLERS,
+  BLOOD_BANK_MODELS,
+  BLOOD_BANK_SERVICES,
+} from './blood-bank';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
@@ -395,6 +400,7 @@ import {
     PartnerNotifyModule,
     InsuranceModule,
     MongooseModule.forFeature([
+      ...BLOOD_BANK_MODELS,
       { name: User.name, schema: UserSchema },
       { name: Provider.name, schema: ProviderSchema },
       { name: AppointmentSlot.name, schema: AppointmentSlotSchema },
@@ -472,6 +478,7 @@ import {
     ]),
   ],
   controllers: [
+    ...BLOOD_BANK_CONTROLLERS,
     PartnerAuthController,
     PartnerController,
     PartnerRecordViewController,
@@ -520,6 +527,7 @@ import {
     PartnerDepartmentsController,
   ],
   providers: [
+    ...BLOOD_BANK_SERVICES,
     PartnerCaseFileService,
     PartnerVisitsService,
     PartnerDepartmentsService,

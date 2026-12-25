@@ -33,6 +33,7 @@ async function theatreView(opts: {
     surgeon: { name: 'Dr Rao' },
     assistants: [],
     stageLog: [],
+    _id: new Types.ObjectId(),
     admissionId: new Types.ObjectId(),
     ...(linked && { patientId: new Types.ObjectId() }),
   };
@@ -58,6 +59,7 @@ async function theatreView(opts: {
     {} as never,
     {} as never,
     {} as never,
+    { forCases: () => Promise.resolve(new Map()) } as never,
   );
   const { allergies, noKnownAllergies, bloodGroup } = await service.get(
     ACTOR as never,

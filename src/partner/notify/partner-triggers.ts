@@ -17,6 +17,9 @@ export enum PartnerTrigger {
   ER_CRITICAL_ARRIVAL = 'er_critical_arrival',
   CLINICAL_MENTION = 'clinical_mention',
   COLD_CHAIN_EXCURSION = 'cold_chain_excursion',
+  BLOOD_REQUESTED = 'blood_requested',
+  BLOOD_READY = 'blood_ready',
+  BLOOD_REACTION = 'blood_reaction',
   QC_REJECTED = 'qc_rejected',
   EARLY_WARNING = 'early_warning',
 }
@@ -208,9 +211,40 @@ export const TRIGGER_CATALOG: TriggerDefinition[] = [
     trigger: PartnerTrigger.COLD_CHAIN_EXCURSION,
     label: 'Cold-chain excursion',
     description:
-      'A transport box with home-collected samples was outside its temperature range in transit. Samples are named only inside the portal.',
-    orgTypes: [OrgType.DIAGNOSTIC],
+      'A sample transport box, blood fridge or blood freezer was outside its temperature range. Samples are named only inside the portal.',
+    orgTypes: [OrgType.DIAGNOSTIC, OrgType.HOSPITAL],
     critical: false,
+    defaultRoles: [R.ADMIN, R.TECHNICIAN],
+    defaultChannels: channels(['inApp', 'desktop']),
+  },
+  {
+    trigger: PartnerTrigger.BLOOD_REQUESTED,
+    label: 'Blood requested',
+    description:
+      'A ward, a theatre or another hospital asked the blood bank for blood.',
+    orgTypes: [OrgType.HOSPITAL],
+    critical: false,
+    defaultRoles: [R.TECHNICIAN],
+    defaultChannels: channels(['inApp', 'desktop']),
+  },
+  {
+    trigger: PartnerTrigger.BLOOD_READY,
+    label: 'Blood ready',
+    description:
+      'The blood you asked for is cross-matched and ready. Goes to the person who asked.',
+    orgTypes: [OrgType.HOSPITAL],
+    critical: false,
+    defaultRoles: [],
+    defaultChannels: channels(['inApp', 'desktop']),
+    directOnly: true,
+  },
+  {
+    trigger: PartnerTrigger.BLOOD_REACTION,
+    label: 'Transfusion reaction',
+    description:
+      'A patient reacted to a transfusion: the blood bank has to check the bag and the cross-match.',
+    orgTypes: [OrgType.HOSPITAL],
+    critical: true,
     defaultRoles: [R.ADMIN, R.TECHNICIAN],
     defaultChannels: channels(['inApp', 'desktop']),
   },
