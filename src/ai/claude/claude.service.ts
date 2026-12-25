@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
+import { serviceUse } from '../../common/observability/service-use';
 
 export interface ClaudeJsonRequest {
   system: string;
@@ -42,6 +43,7 @@ export class ClaudeService {
         system: `${req.system}\n\nRespond with a single JSON object only. No prose, no code fences.`,
         messages: [{ role: 'user', content: req.user }],
       });
+      serviceUse.ok('ai');
       const text = res.content
         .map((b) => (b.type === 'text' ? b.text : ''))
         .join('')
@@ -51,7 +53,8 @@ export class ClaudeService {
       if (start < 0 || end < start) return null;
       return JSON.parse(text.slice(start, end + 1)) as T;
     } catch (err) {
-      this.logger.warn(`Claude call failed: ${(err as Error).message}`);
+      const why = serviceUse.failed('ai', (err as Error).message);
+      this.logger.warn(`Claude call failed: ${why}`);
       return null;
     }
   }

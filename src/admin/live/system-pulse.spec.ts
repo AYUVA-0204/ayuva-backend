@@ -13,7 +13,11 @@ const base: Measurements = {
   redis: { up: true, pingMs: 1 },
   sockets: { partner: 3, admin: 1 },
   ai: { last5m: 10, avgMs: 40, flagged: 0 },
-  channels: { push: true, whatsapp: false, sms: true },
+  channels: {
+    push: { live: true },
+    whatsapp: { live: false },
+    sms: { live: true },
+  },
 };
 
 describe('system pulse', () => {
@@ -38,6 +42,24 @@ describe('system pulse', () => {
     const wa = nodes.find((n) => n.key === 'whatsapp')!;
     expect(wa.status).toBe('not_configured');
     expect(wa.headline).toBe('Log-only');
+  });
+
+  it('stops calling a channel fine once the service turns messages down', () => {
+    const lastError = 'HTTP 401: Invalid OAuth access token';
+    const node = (whatsapp: Measurements['channels']['whatsapp']) =>
+      buildPulse({
+        ...base,
+        channels: { ...base.channels, whatsapp },
+      }).nodes.find((n) => n.key === 'whatsapp')!;
+
+    expect(node({ live: true }).headline).toBe('Configured');
+    expect(node({ live: true, lastError })).toMatchObject({
+      status: 'degraded',
+      headline: 'Last send failed',
+      metrics: { lastError },
+    });
+    // Nothing is sent without keys, so an old failure no longer matters.
+    expect(node({ live: false, lastError }).headline).toBe('Log-only');
   });
 });
 

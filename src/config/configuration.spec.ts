@@ -1,3 +1,24 @@
+import { pastedKey } from './configuration';
+
+describe('pastedKey', () => {
+  const key = '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n';
+  const inFile = JSON.stringify(key);
+
+  it.each([
+    ['on one line, as in the file', inFile.slice(1, -1)],
+    ['with the file’s quotes', inFile],
+    ['with the quotes and the comma', `${inFile},`],
+    ['with real line breaks', key],
+  ])('reads a key pasted %s', (_how, pasted) => {
+    expect(pastedKey(pasted)?.trim()).toBe(key.trim());
+  });
+
+  it('leaves a missing key missing', () => {
+    expect(pastedKey(undefined)).toBeUndefined();
+    expect(pastedKey('')).toBe('');
+  });
+});
+
 describe('configuration', () => {
   const ORIGINAL_ENV = process.env;
 

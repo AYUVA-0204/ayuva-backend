@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { serviceUse } from '../../common/observability/service-use';
 import { FcmPayload, FcmSender, PushTokenGoneError } from './fcm-sender.interface';
 
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
@@ -31,6 +32,21 @@ export class ExpoPushSender implements FcmSender {
   }
 
   private async post(
+    token: string,
+    payload: FcmPayload,
+    wake: boolean,
+  ): Promise<void> {
+    try {
+      await this.deliver(token, payload, wake);
+      serviceUse.ok('push_ios');
+    } catch (err) {
+      if (!(err instanceof PushTokenGoneError))
+        serviceUse.failed('push_ios', (err as Error).message);
+      throw err;
+    }
+  }
+
+  private async deliver(
     token: string,
     payload: FcmPayload,
     wake: boolean,

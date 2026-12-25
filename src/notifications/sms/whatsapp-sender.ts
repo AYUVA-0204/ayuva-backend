@@ -1,5 +1,6 @@
 import { Logger, Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { refusal, serviceUse } from '../../common/observability/service-use';
 import { maskPhone } from './sms-sender';
 
 export const WHATSAPP_SENDER = 'WHATSAPP_SENDER';
@@ -79,13 +80,14 @@ export class TwilioWhatsAppSender implements WhatsAppSender {
         body: form,
       });
       if (!res.ok) {
-        this.logger.error(
-          `WhatsApp send to ${maskPhone(to)} failed: HTTP ${res.status}`,
-        );
+        const why = serviceUse.failed('whatsapp', await refusal(res));
+        this.logger.error(`WhatsApp send to ${maskPhone(to)} failed: ${why}`);
         return false;
       }
+      serviceUse.ok('whatsapp');
       return true;
     } catch (err) {
+      serviceUse.failed('whatsapp', (err as Error).message);
       this.logger.error(
         `WhatsApp send to ${maskPhone(to)} failed`,
         err as Error,
@@ -167,13 +169,14 @@ export class MetaWhatsAppSender implements WhatsAppSender {
         },
       );
       if (!res.ok) {
-        this.logger.error(
-          `WhatsApp send to ${maskPhone(to)} failed: HTTP ${res.status}`,
-        );
+        const why = serviceUse.failed('whatsapp', await refusal(res));
+        this.logger.error(`WhatsApp send to ${maskPhone(to)} failed: ${why}`);
         return false;
       }
+      serviceUse.ok('whatsapp');
       return true;
     } catch (err) {
+      serviceUse.failed('whatsapp', (err as Error).message);
       this.logger.error(
         `WhatsApp send to ${maskPhone(to)} failed`,
         err as Error,

@@ -17,6 +17,8 @@ export class PushTokenGoneError extends Error {
 /** Pluggable push transport — swap the real Firebase implementation for a
  * log-only stand-in wherever FCM credentials aren't configured (local dev, tests). */
 export interface FcmSender {
+  /** Whether alerts really leave the platform (false for the log-only sender). */
+  readonly live?: boolean;
   send(token: string, payload: FcmPayload): Promise<void>;
   /**
    * Shows the notification and also wakes the app so it can sync in the

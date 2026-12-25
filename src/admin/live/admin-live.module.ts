@@ -14,6 +14,7 @@ import {
   AIInteractionLogSchema,
 } from '../../ai/ai-interaction-log/schemas/ai-interaction-log.schema';
 import { AuthModule } from '../../auth/auth.module';
+import { NotificationsModule } from '../../notifications/notifications.module';
 import { AdminLiveGateway } from './admin-live.gateway';
 import { SystemPulseService } from './system-pulse.service';
 
@@ -21,6 +22,7 @@ import { SystemPulseService } from './system-pulse.service';
 @Module({
   imports: [
     AuthModule,
+    NotificationsModule,
     MongooseModule.forFeature([
       { name: AIInteractionLog.name, schema: AIInteractionLogSchema },
       { name: AdminIssue.name, schema: AdminIssueSchema },

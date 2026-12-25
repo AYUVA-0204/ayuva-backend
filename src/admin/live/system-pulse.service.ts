@@ -1,5 +1,4 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type Redis from 'ioredis';
 import { Connection, Model } from 'mongoose';
@@ -10,33 +9,21 @@ import {
 } from '../../ai/ai-interaction-log/schemas/ai-interaction-log.schema';
 import { LiveBus } from '../../common/live/live-bus.service';
 import { requestMetrics } from '../../common/observability/request-metrics';
+import { serviceUse } from '../../common/observability/service-use';
+import { timed } from '../../common/observability/timed';
 import { REDIS_CLIENT } from '../../database/redis.module';
+import {
+  FCM_SENDER,
+  type FcmSender,
+} from '../../notifications/fcm/fcm-sender.interface';
+import { SMS_SENDER, type SmsSender } from '../../notifications/sms/sms-sender';
+import {
+  WHATSAPP_SENDER,
+  type WhatsAppSender,
+} from '../../notifications/sms/whatsapp-sender';
 import { buildPulse, type Measurements } from './system-pulse';
 
-const PING_TIMEOUT_MS = 1_000;
 const AI_REFRESH_MS = 15_000;
-
-/** Resolves to the elapsed ms, or null when the call fails or takes too long. */
-async function timed(call: () => Promise<unknown>): Promise<number | null> {
-  const start = process.hrtime.bigint();
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      call(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), PING_TIMEOUT_MS);
-      }),
-    ]);
-    return Math.max(
-      1,
-      Math.round(Number(process.hrtime.bigint() - start) / 1e6),
-    );
-  } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
 
 /**
  * Real measurements behind the Admin Panel's live system graph: API traffic,
@@ -62,7 +49,9 @@ export class SystemPulseService implements OnModuleDestroy {
     @InjectModel(AIInteractionLog.name)
     private readonly aiLogModel: Model<AIInteractionLogDocument>,
     private readonly bus: LiveBus,
-    private readonly config: ConfigService,
+    @Inject(FCM_SENDER) private readonly push: FcmSender,
+    @Inject(WHATSAPP_SENDER) private readonly whatsapp: WhatsAppSender,
+    @Inject(SMS_SENDER) private readonly sms: SmsSender,
   ) {
     this.loop.enable();
   }
@@ -148,14 +137,12 @@ export class SystemPulseService implements OnModuleDestroy {
   }
 
   private channels(): Measurements['channels'] {
-    const has = (k: string) => !!this.config.get<string>(k);
+    const error = (...of: Parameters<typeof serviceUse.get>[0][]) =>
+      of.map((s) => serviceUse.get(s).error).find(Boolean) ?? null;
     return {
-      push:
-        has('firebase.projectId') &&
-        has('firebase.clientEmail') &&
-        has('firebase.privateKey'),
-      whatsapp: has('whatsappCloud.accessToken') || has('sms.whatsappFrom'),
-      sms: has('sms.twilioAccountSid') && has('sms.from'),
+      push: { live: !!this.push.live, lastError: error('push', 'push_ios') },
+      whatsapp: { live: this.whatsapp.live, lastError: error('whatsapp') },
+      sms: { live: !!this.sms.live, lastError: error('sms') },
     };
   }
 }

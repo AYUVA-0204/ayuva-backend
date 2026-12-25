@@ -20,6 +20,17 @@ function required(envVar: string, devFallback: string): string {
   return devFallback;
 }
 
+/**
+ * The key from a service-account file, as people paste it: line breaks written
+ * as \n, sometimes with the file's quotes and comma still round it. Firebase
+ * rejects those, and the server then won't start.
+ */
+export const pastedKey = (value?: string): string | undefined =>
+  value
+    ?.trim()
+    .replace(/^"|",?$/g, '')
+    .replace(/\\n/g, '\n');
+
 export default () => ({
   nodeEnv,
   port: parseInt(process.env.PORT ?? '3000', 10),
@@ -64,7 +75,7 @@ export default () => ({
   firebase: {
     projectId: process.env.FCM_PROJECT_ID,
     clientEmail: process.env.FCM_CLIENT_EMAIL,
-    privateKey: process.env.FCM_PRIVATE_KEY?.replace(/\\n/g, '\n'),
+    privateKey: pastedKey(process.env.FCM_PRIVATE_KEY),
     // Optional: only needed if the Expo project enforces push security.
     expoAccessToken: process.env.EXPO_ACCESS_TOKEN,
     // Set to true to allow the log-only push sender even in production (e.g. a
@@ -93,7 +104,7 @@ export default () => ({
     platformFeePercent: Number(process.env.PLATFORM_FEE_PERCENT ?? 15),
   },
   mail: {
-    from: process.env.MAIL_FROM ?? 'noreply@ayuva.com',
+    from: process.env.MAIL_FROM || 'noreply@ayuva.com',
   },
   resend: {
     apiKey: process.env.RESEND_API_KEY,
@@ -102,14 +113,16 @@ export default () => ({
   sendgrid: {
     apiKey: process.env.SENDGRID_API_KEY,
   },
-  // Meta's WhatsApp Cloud API. Takes priority over Twilio when set.
+  // Meta's WhatsApp Cloud API. Takes priority over Twilio when set. The last
+  // four can be left blank, as they are in .env.example.
   whatsappCloud: {
     phoneNumberId: process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID,
     accessToken: process.env.WHATSAPP_CLOUD_TOKEN,
-    apiVersion: process.env.WHATSAPP_CLOUD_API_VERSION ?? 'v23.0',
-    language: process.env.WHATSAPP_TEMPLATE_LANGUAGE ?? 'en',
-    reportTemplate: process.env.WHATSAPP_TEMPLATE_REPORT ?? 'ayuva_report_ready',
-    noticeTemplate: process.env.WHATSAPP_TEMPLATE_NOTICE ?? 'ayuva_notice',
+    apiVersion: process.env.WHATSAPP_CLOUD_API_VERSION || 'v23.0',
+    language: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
+    reportTemplate:
+      process.env.WHATSAPP_TEMPLATE_REPORT || 'ayuva_report_ready',
+    noticeTemplate: process.env.WHATSAPP_TEMPLATE_NOTICE || 'ayuva_notice',
   },
   // Secure links sent by WhatsApp or email (held to 15–30 minutes in code).
   reportLinks: {
