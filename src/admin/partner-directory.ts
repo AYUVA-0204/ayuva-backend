@@ -40,3 +40,25 @@ export function mergeByName<T extends { name: string }>(directory: T[], partners
     ...directory.filter((d) => !partnerNames.has(d.name.trim().toLowerCase())),
   ].sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * How many organisations a directory page lists, and how many of them are live
+ * (verified or active).
+ */
+export function countDirectory(
+  directory: { name: string; status: string }[],
+  partners: { name: string; status: ProviderStatus }[],
+): { listed: number; live: number } {
+  const all = mergeByName<{ name: string; status: string }>(
+    directory,
+    partners.map((p) => ({
+      name: p.name,
+      status: DIRECTORY_STATUS[p.status] ?? 'PENDING',
+    })),
+  );
+  return {
+    listed: all.length,
+    live: all.filter((o) => o.status === 'VERIFIED' || o.status === 'ACTIVE')
+      .length,
+  };
+}

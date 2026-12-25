@@ -38,22 +38,34 @@ import {
   UsageByModuleDto,
 } from './dto/admin-analytics-overview-response.dto';
 import { AiInteractionsOverTimePointDto } from './dto/admin-analytics-overview-response.dto';
-import { HealthCheckService, HealthCheckResult } from './health-checks/health-check.service';
+import { HealthCheckService } from './health-checks/health-check.service';
 import { AdminOperationsService } from '../operations/admin-operations.service';
 import { AdminIssue, IssueDomain, IssueSeverity, IssueStatus } from '../operations/schemas/admin-issue.schema';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditLog, AuditLogDocument } from '../../audit-log/schemas/audit-log.schema';
 import { QueryIssuesDto } from '../operations/dto/operations.dto';
+import { AdminPaymentsService } from '../payments/admin-payments.service';
 import {
-  Transaction,
-  TransactionDocument,
-  TransactionStatus,
-} from '../../core/payments/schemas/transaction.schema';
-import { IST_TIME_ZONE, istPeriodStarts, istStartOfMonth } from '../../common/utils/ist-calendar';
+  LabOrderDocument,
+  PartnerLabOrder,
+} from '../../partner/lab/schemas/lab-order.schema';
+import {
+  IST_TIME_ZONE,
+  istPeriodStarts,
+  istStartOfDay,
+  istStartOfMonth,
+} from '../../common/utils/ist-calendar';
 
 const TREND_WINDOW_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AI_INTERACTIONS_PERIOD_COUNT = 8;
+/** Bookings the clinic said yes to, whatever came after. */
+const CONFIRMED_STATUSES = [
+  AppointmentStatus.CONFIRMED,
+  AppointmentStatus.RESCHEDULED,
+  AppointmentStatus.COMPLETED,
+  AppointmentStatus.NO_SHOW,
+];
 
 export type AiInteractionsPeriod = 'daily' | 'weekly';
 
@@ -80,8 +92,9 @@ export class AdminAnalyticsService {
     private readonly healthCheckService: HealthCheckService,
     private readonly operationsService: AdminOperationsService,
     private readonly auditLogService: AuditLogService,
-    @InjectModel(Transaction.name)
-    private readonly transactionModel: Model<TransactionDocument>,
+    @InjectModel(PartnerLabOrder.name)
+    private readonly labOrderModel: Model<LabOrderDocument>,
+    private readonly paymentsService: AdminPaymentsService,
   ) {}
 
   async getOverview(): Promise<AdminAnalyticsOverviewResponseDto> {
@@ -283,96 +296,90 @@ export class AdminAnalyticsService {
   }
 
   async getCommandCenterData() {
+    const network = await this.healthCheckService.network();
     const [
+      ecosystemHealth,
       totalUsers,
       totalAppointments,
-      upcomingAppointments,
+      confirmedAppointments,
       completedAppointments,
       totalProviders,
       aiLogsCount,
-      totalHospitals,
-      totalLabs,
-      ecosystemHealth,
+      labBookings,
       priorityQueue,
       recentActivity,
-      revenue,
+      finance,
     ] = await Promise.all([
+      this.healthCheckService.runAll(network),
       this.userModel.countDocuments({ role: UserRole.PATIENT }),
       this.appointmentModel.countDocuments(),
-      this.appointmentModel.countDocuments({ status: AppointmentStatus.CONFIRMED }),
+      this.appointmentModel.countDocuments({
+        status: { $in: CONFIRMED_STATUSES },
+      }),
       this.appointmentModel.countDocuments({ status: AppointmentStatus.COMPLETED }),
       this.providerModel.countDocuments(),
       this.aiInteractionLogModel.countDocuments({
         createdAt: { $gte: new Date(Date.now() - DAY_MS) },
       }),
-      this.providerModel.countDocuments({ type: ProviderCategory.HOSPITAL }),
-      this.providerModel.countDocuments({ type: ProviderCategory.DIAGNOSTIC }),
-      this.healthCheckService.runAll(),
+      this.getLabBookings(),
       this.getPriorityQueue(),
       this.getRecentActivity(),
-      this.getRevenueThisMonth(),
+      this.paymentsService.getFinanceOverview({
+        since: istStartOfMonth(new Date()),
+        currency: 'INR',
+      }),
     ]);
 
     return {
       ecosystemHealth,
       operationalKpis: {
         totalPatients: totalUsers,
-        todayAppointments: upcomingAppointments,
+        labBookings,
         completedAppointments: completedAppointments,
         activeProviders: totalProviders,
-        activeHospitals: totalHospitals,
-        activeLabs: totalLabs,
+        activeHospitals: network.hospitals.live,
+        activeLabs: network.labs.live,
         aiInteractions24h: aiLogsCount,
         // No appointments yet: no rate, rather than a made-up one.
         bookingConfirmationRate:
           totalAppointments > 0
-            ? Math.round((completedAppointments / totalAppointments) * 1000) / 10
+            ? Math.round((confirmedAppointments / totalAppointments) * 1000) /
+              10
             : null,
         unresolvedIssuesCount: priorityQueue.filter(i => i.status !== IssueStatus.RESOLVED && i.status !== IssueStatus.CLOSED).length,
         pendingReviewFlags: priorityQueue.filter(i => i.status === IssueStatus.OPEN || i.status === IssueStatus.TRIAGED).length,
-        revenueThisMonth: revenue,
+        financeThisMonth: {
+          gross: finance.totalGrossVolume,
+          commission: finance.platformRevenue,
+          // What AYUVA kept of the money, or the standard rate until there is any.
+          commissionPercent: finance.platformRevenue
+            ? finance.netPlatformMarginPercent
+            : finance.defaultPlatformFeePercent,
+          payments: finance.paymentsCount,
+          refunds: finance.refundsTotalAmount,
+        },
       },
       priorityQueue,
       recentActivity,
     };
   }
 
-  /**
-   * Rupees collected this calendar month (India time) through the payments
-   * module: successful payments, less anything refunded.
-   */
-  private async getRevenueThisMonth(): Promise<{
-    amount: number;
-    payments: number;
-    currency: 'INR';
-  }> {
-    const since = istStartOfMonth(new Date());
-    const [row] = await this.transactionModel.aggregate<{ amount: number; payments: number }>([
-      {
-        $match: {
-          status: { $in: [TransactionStatus.SUCCESSFUL, TransactionStatus.PARTIALLY_REFUNDED] },
-          currency: { $regex: /^inr$/i },
-          $or: [
-            { paidAt: { $gte: since } },
-            { paidAt: null, createdAt: { $gte: since } },
-          ],
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          amount: {
-            $sum: { $subtract: ['$amount', { $ifNull: ['$refundAmount', 0] }] },
-          },
-          payments: { $sum: 1 },
-        },
-      },
+  /** Tests booked at labs: in the app, at a lab's desk, or by referral. */
+  private async getLabBookings(): Promise<{ total: number; today: number }> {
+    const labs = await this.providerModel.distinct('_id', {
+      type: ProviderCategory.DIAGNOSTIC,
+    });
+    const inApp = { providerId: { $in: labs } };
+    // An order made from an app booking is that same booking.
+    const atDesk = { source: { $ne: 'appointment' } };
+    const today = { createdAt: { $gte: istStartOfDay(new Date()) } };
+    const [app, desk, appToday, deskToday] = await Promise.all([
+      this.appointmentModel.countDocuments(inApp),
+      this.labOrderModel.countDocuments(atDesk),
+      this.appointmentModel.countDocuments({ ...inApp, ...today }),
+      this.labOrderModel.countDocuments({ ...atDesk, ...today }),
     ]);
-    return {
-      amount: Math.round((row?.amount ?? 0) * 100) / 100,
-      payments: row?.payments ?? 0,
-      currency: 'INR',
-    };
+    return { total: app + desk, today: appToday + deskToday };
   }
 
   private async getPriorityQueue() {

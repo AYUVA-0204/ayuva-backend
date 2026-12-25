@@ -145,10 +145,20 @@ export class AdminPaymentsService {
   }
 
   /** Totals from the payments themselves; all zero until money comes in. */
-  async getFinanceOverview() {
+  async getFinanceOverview(only: { since?: Date; currency?: string } = {}) {
+    const { since, currency } = only;
     const [payments, partners, defaultPct] = await Promise.all([
       this.transactionModel
-        .find({ status: { $in: TAKEN_STATUSES } })
+        .find({
+          status: { $in: TAKEN_STATUSES },
+          ...(currency && { currency }),
+          ...(since && {
+            $or: [
+              { paidAt: { $gte: since } },
+              { paidAt: null, createdAt: { $gte: since } },
+            ],
+          }),
+        })
         .select('providerId amount refundAmount status settlementStatus')
         .lean()
         .exec(),

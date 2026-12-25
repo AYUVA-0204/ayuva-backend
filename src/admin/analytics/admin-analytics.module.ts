@@ -48,11 +48,25 @@ import {
 import { AdminAnalyticsController } from './admin-analytics.controller';
 import { AdminAnalyticsService } from './admin-analytics.service';
 import { HealthCheckService } from './health-checks/health-check.service';
+import { AdminPaymentsModule } from '../payments/admin-payments.module';
+import {
+  PartnerLabOrder,
+  PartnerLabOrderSchema,
+} from '../../partner/lab/schemas/lab-order.schema';
+import {
+  PartnerNotificationSettings,
+  PartnerNotificationSettingsSchema,
+} from '../../partner/notify/schemas/partner-notification-settings.schema';
+import {
+  PartnerWebhookDelivery,
+  PartnerWebhookDeliverySchema,
+} from '../../partner/notify/schemas/partner-webhook-delivery.schema';
 
 @Module({
   imports: [
     AuthModule,
     AdminOperationsModule,
+    AdminPaymentsModule,
     AuditLogModule,
     MongooseModule.forFeature([
       { name: User.name, schema: UserSchema },
@@ -67,6 +81,15 @@ import { HealthCheckService } from './health-checks/health-check.service';
       { name: Lab.name, schema: LabSchema },
       { name: Hospital.name, schema: HospitalSchema },
       { name: Transaction.name, schema: TransactionSchema },
+      { name: PartnerLabOrder.name, schema: PartnerLabOrderSchema },
+      {
+        name: PartnerNotificationSettings.name,
+        schema: PartnerNotificationSettingsSchema,
+      },
+      {
+        name: PartnerWebhookDelivery.name,
+        schema: PartnerWebhookDeliverySchema,
+      },
     ]),
   ],
   controllers: [AdminAnalyticsController],

@@ -35,6 +35,7 @@ describe('finance ledger', () => {
   it('is all zero with no payments, rather than sample figures', () => {
     expect(financeOverview([], [], 15)).toEqual({
       defaultPlatformFeePercent: 15,
+      paymentsCount: 0,
       totalGrossVolume: 0,
       platformRevenue: 0,
       doctorSettlements: 0,

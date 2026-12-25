@@ -10,10 +10,11 @@ function buildService() {
   const medicalRecordModel = { distinct: jest.fn() };
   const providerModel = { distinct: jest.fn() };
   const auditLogModel = { countDocuments: jest.fn(), find: jest.fn() };
-  const healthCheckService = { checkAll: jest.fn() };
-  const operationsService = { list: jest.fn() };
+  const healthCheckService = { network: jest.fn(), runAll: jest.fn() };
+  const operationsService = { findAll: jest.fn().mockResolvedValue([]) };
   const auditLogService = { record: jest.fn() };
-  const transactionModel = { aggregate: jest.fn() };
+  const labOrderModel = { countDocuments: jest.fn() };
+  const paymentsService = { getFinanceOverview: jest.fn() };
 
   const service = new AdminAnalyticsService(
     userModel as any,
@@ -28,7 +29,8 @@ function buildService() {
     healthCheckService as any,
     operationsService as any,
     auditLogService as any,
-    transactionModel as any,
+    labOrderModel as any,
+    paymentsService as any,
   );
   return {
     service,
@@ -40,6 +42,10 @@ function buildService() {
     medicationModel,
     medicalRecordModel,
     providerModel,
+    auditLogModel,
+    healthCheckService,
+    labOrderModel,
+    paymentsService,
   };
 }
 
@@ -148,6 +154,52 @@ describe('AdminAnalyticsService', () => {
         { module: 'records', adoptionPercent: 3 },
         { module: 'providers-saved', adoptionPercent: 0 },
       ]);
+    });
+  });
+
+  describe('the Command Center strip', () => {
+    it('counts hospitals and labs as the matrix does, and splits money as Finance does', async () => {
+      const s = buildService();
+      s.healthCheckService.network.mockResolvedValue({
+        hospitals: { listed: 15, live: 14 },
+        labs: { listed: 12, live: 10 },
+      });
+      s.healthCheckService.runAll.mockResolvedValue([]);
+      s.userModel.countDocuments.mockResolvedValue(3);
+      s.appointmentModel.countDocuments.mockImplementation(
+        async (f: any = {}) => (f.status?.$in ? 6 : f.providerId ? 4 : 8),
+      );
+      s.aiInteractionLogModel.countDocuments.mockResolvedValue(0);
+      s.labOrderModel.countDocuments.mockResolvedValue(5);
+      s.providerModel.distinct.mockResolvedValue(['lab']);
+      (s.providerModel as any).countDocuments = jest.fn().mockResolvedValue(20);
+      const none = {
+        sort: () => none,
+        limit: () => none,
+        populate: () => none,
+        exec: async () => [],
+      };
+      s.auditLogModel.find.mockReturnValue(none);
+      s.paymentsService.getFinanceOverview.mockResolvedValue({
+        totalGrossVolume: 10000,
+        platformRevenue: 1500,
+        netPlatformMarginPercent: 15,
+        defaultPlatformFeePercent: 12,
+        refundsTotalAmount: 0,
+        paymentsCount: 7,
+      });
+
+      const { operationalKpis: k } = await s.service.getCommandCenterData();
+
+      expect([k.activeHospitals, k.activeLabs]).toEqual([14, 10]);
+      expect(k.labBookings).toEqual({ total: 9, today: 9 });
+      expect(k.bookingConfirmationRate).toBe(75);
+      expect(k.financeThisMonth).toMatchObject({
+        gross: 10000,
+        commission: 1500,
+        commissionPercent: 15,
+        payments: 7,
+      });
     });
   });
 

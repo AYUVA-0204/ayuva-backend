@@ -109,6 +109,7 @@ export function financeOverview(
 
   return {
     defaultPlatformFeePercent: defaultFeePercent,
+    paymentsCount: taken,
     totalGrossVolume: round2(gross),
     platformRevenue: round2(fees),
     doctorSettlements: round2(doctorPayouts),
