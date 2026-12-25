@@ -114,8 +114,9 @@ export class PartnerPharmacySalesService {
         patientId: d.patientId,
         buffer: await this.billBuffer(actor, d),
         fileName: `Pharmacy bill ${d.dispenseNo}.pdf`,
-        type: MedicalRecordType.PRESCRIPTION,
+        type: MedicalRecordType.BILL,
         providerName: actor.provider.name,
+        procedureType: `Pharmacy bill ${d.dispenseNo}`,
         tags: ['bill'],
         notification: {
           trigger: 'pharmacy_bill',

@@ -21,6 +21,8 @@ export type AskIntent =
   | { kind: 'search'; words: string[]; type?: MedicalRecordType };
 
 const TYPE_WORDS: Array<[RegExp, MedicalRecordType]> = [
+  // First: "my lab bill" asks for the bill, not the report.
+  [/\b(bills?|invoices?|receipts?)\b/i, MedicalRecordType.BILL],
   [
     /\b(blood|lab|labs|pathology|urine|test|tests|report|reports|cbc|lipid|thyroid|sugar)\b/i,
     MedicalRecordType.LAB_REPORT,

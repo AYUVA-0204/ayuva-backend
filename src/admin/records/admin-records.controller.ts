@@ -1,4 +1,15 @@
-import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -14,7 +25,13 @@ import type { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
 import { UserRole } from '../../core/users/schemas/user.schema';
 import { AdminRecordsService } from './admin-records.service';
 import { QueryAdminRecordsDto } from './dto/query-admin-records.dto';
+import { ClientIp } from '../../common/request-context/client-ip.decorator';
 import { AdminRecordResponseDto } from './dto/admin-record-response.dto';
+import {
+  ChangeRecordTypeDto,
+  ReprocessRecordDto,
+  ViewRecordDto,
+} from './dto/admin-record-actions.dto';
 
 @ApiTags('Admin - Medical Records')
 @ApiBearerAuth()
@@ -52,10 +69,65 @@ export class AdminRecordsController {
 
   @Post(':id/reprocess')
   @ApiOperation({
-    summary: 'Reprocess a medical record OCR/pipeline — refused (403) while the record has no consent token',
+    summary:
+      'Read a document again (details, type, explanation) — refused (403) while the record has no consent token',
   })
-  reprocess(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
-    return this.adminRecordsService.reprocess(id, user.sub);
+  reprocess(
+    @Param('id') id: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto?: ReprocessRecordDto,
+  ) {
+    return this.adminRecordsService.reprocess(id, user.sub, dto?.reason);
+  }
+
+  // Medical Report Management opens documents through these two as well.
+  @Post(':id/view')
+  @HttpCode(200)
+  @AdminArea('records', 'reports')
+  @ApiOperation({
+    summary:
+      'Open a document with a reason, kept in Provider Access Logs; returns the viewId its file needs',
+  })
+  view(
+    @Param('id') id: string,
+    @Body() dto: ViewRecordDto,
+    @CurrentUser() user: JwtPayload,
+    @ClientIp() ip: string | undefined,
+  ) {
+    return this.adminRecordsService.view(id, user.sub, dto.reason, ip);
+  }
+
+  @Get(':id/file')
+  @AdminArea('records', 'reports')
+  @ApiOperation({
+    summary: 'The document itself, for a view logged in the last 10 minutes',
+  })
+  async file(
+    @Param('id') id: string,
+    @Query('view') view: string | undefined,
+    @CurrentUser() user: JwtPayload,
+  ): Promise<StreamableFile> {
+    const { buffer, mimeType } = await this.adminRecordsService.file(
+      id,
+      view,
+      user.sub,
+    );
+    return new StreamableFile(buffer, {
+      type: mimeType,
+      disposition: 'inline',
+    });
+  }
+
+  @Patch(':id/type')
+  @ApiOperation({
+    summary: 'File a wrongly tagged document under the right type',
+  })
+  changeType(
+    @Param('id') id: string,
+    @Body() dto: ChangeRecordTypeDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.adminRecordsService.changeType(id, dto.type, user.sub);
   }
 
   @Get(':id')

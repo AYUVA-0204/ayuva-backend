@@ -38,6 +38,6 @@ import { RecordsModule } from '../../core/records/records.module';
   ],
   controllers: [ReportInterpreterController],
   providers: [ReportInterpreterService],
-  exports: [MongooseModule],
+  exports: [MongooseModule, ReportInterpreterService],
 })
 export class ReportInterpreterModule {}

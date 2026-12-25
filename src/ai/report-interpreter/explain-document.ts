@@ -51,6 +51,10 @@ const QUESTIONS: Record<MedicalRecordType, string[]> = {
     'Who needs a copy of this certificate?',
     'Does this certificate need to be renewed?',
   ],
+  [MedicalRecordType.BILL]: [
+    'Can I claim any of this from my insurance?',
+    'Is anything on this bill still to be paid?',
+  ],
 };
 
 const STATUS: Record<ValueReading['position'], HighlightedValueStatus> = {

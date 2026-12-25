@@ -64,9 +64,11 @@ export class ReportInterpreterService {
     private readonly aiInteractionLogService: AiInteractionLogService,
   ) {}
 
+  /** `again` reads it afresh, unless a clinician has confirmed what is there. */
   async analyse(
     userId: string,
     dto: AnalyseReportDto,
+    again = false,
   ): Promise<ReportInterpretationResponseDto> {
     const startedAt = Date.now();
 
@@ -96,6 +98,7 @@ export class ReportInterpreterService {
     // Idempotent on repeat views (FR-9.2) — read again only if it hasn't been explained
     // from the document itself yet.
     const generate =
+      (again && !interpretation?.verifiedAt) ||
       !isFromDocument(interpretation) ||
       interpretation?.aiStatus !== ReportAiStatus.INTERPRETED;
     let promptVersion = interpretation?.promptVersion;

@@ -7,15 +7,24 @@ import { AdminRecordsController } from './admin-records.controller';
 import { AdminRecordsService } from './admin-records.service';
 import { AuthModule } from '../../auth/auth.module';
 import { AuditLogModule } from '../../audit-log/audit-log.module';
+import { RecordsModule } from '../../core/records/records.module';
+import { ReportInterpreterModule } from '../../ai/report-interpreter/report-interpreter.module';
+import {
+  ShareGrant,
+  ShareGrantSchema,
+} from '../../core/sharing/schemas/share-grant.schema';
 
 @Module({
   imports: [
     AuthModule,
     AuditLogModule,
+    RecordsModule,
+    ReportInterpreterModule,
     MongooseModule.forFeature([
       { name: MedicalRecord.name, schema: MedicalRecordSchema },
       { name: User.name, schema: UserSchema },
       { name: AccessLog.name, schema: AccessLogSchema },
+      { name: ShareGrant.name, schema: ShareGrantSchema },
     ]),
   ],
   controllers: [AdminRecordsController],

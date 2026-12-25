@@ -1,7 +1,9 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
@@ -54,6 +56,7 @@ const FOLDER_WORDS: Record<MedicalRecordType, [string, string]> = {
     'vaccination records',
   ],
   [MedicalRecordType.CERTIFICATE]: ['certificate', 'certificates'],
+  [MedicalRecordType.BILL]: ['bill or receipt', 'bills and receipts'],
 };
 // Lab PDFs read to answer a value question, newest first.
 const ASK_MAX_REPORTS = 12;
@@ -82,7 +85,9 @@ export const ALLOWED_RECORD_MIME_TYPES = [
 const CATEGORY_PATTERNS = FILENAME_TYPE_PATTERNS;
 
 @Injectable()
-export class RecordsService {
+export class RecordsService implements OnModuleInit {
+  private readonly logger = new Logger(RecordsService.name);
+
   constructor(
     @InjectModel(MedicalRecord.name)
     private readonly recordModel: Model<MedicalRecordDocument>,
@@ -95,6 +100,32 @@ export class RecordsService {
     private readonly storageService: StorageService,
     private readonly reminderQueueService: ReminderQueueService,
   ) {}
+
+  /** Bills the platform delivered before the Bill / receipt type existed sat under Prescription or Insurance. */
+  async onModuleInit() {
+    try {
+      const { modifiedCount } = await this.recordModel
+        .updateMany(
+          {
+            tags: 'bill',
+            patientUploaded: { $ne: true },
+            type: {
+              $in: [
+                MedicalRecordType.PRESCRIPTION,
+                MedicalRecordType.INSURANCE,
+              ],
+            },
+          },
+          { $set: { type: MedicalRecordType.BILL } },
+          { timestamps: false },
+        )
+        .exec();
+      if (modifiedCount)
+        this.logger.log(`Moved ${modifiedCount} bills to Bill / receipt`);
+    } catch (err) {
+      this.logger.error('Could not move older bills', err as Error);
+    }
+  }
 
   async upload(
     userId: string,
@@ -316,6 +347,45 @@ export class RecordsService {
       { $unset: { derivedFromRecordId: '' } },
     );
     await this.storageService.remove(record.fileRef);
+  }
+
+  /**
+   * Reads a stored document again. Empty details are filled in; its folder
+   * changes only for a patient's own upload whose text clearly says what it is
+   * (a lab or clinic already said what it was sending).
+   */
+  async reread(
+    record: MedicalRecordDocument,
+  ): Promise<{ textRead: boolean; changed: string[] }> {
+    const buffer = await this.storageService.read(record.fileRef);
+    const mimeType = record.mimeType ?? guessMimeType(record.originalFileName);
+    const found = detectDocument({
+      text: await readDocumentText(buffer, mimeType),
+      fileName: record.originalFileName,
+    });
+    const changed: string[] = [];
+    if (
+      record.patientUploaded &&
+      found.type?.from === 'text' &&
+      found.type.value !== record.type
+    ) {
+      record.type = found.type.value;
+      changed.push('type');
+    }
+    if (!record.recordDate && found.recordDate) {
+      record.recordDate = new Date(found.recordDate.value);
+      changed.push('date');
+    }
+    for (const key of [
+      'providerName',
+      'procedureType',
+      'attendingPhysician',
+    ] as const)
+      if (!record[key] && found[key]) {
+        record[key] = found[key].value;
+        changed.push(key);
+      }
+    return { textRead: found.textRead, changed };
   }
 
   /** The decrypted file, for the patient's own download/share (U08). */

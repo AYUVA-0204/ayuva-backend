@@ -1,11 +1,9 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
 import {
   MedicalRecord,
   MedicalRecordDocument,
-  MedicalRecordType,
-  consentStatusOf,
 } from '../../core/records/schemas/medical-record.schema';
 import {
   ExtractionMethod,
@@ -16,23 +14,11 @@ import {
   isFromDocument,
 } from '../../ai/report-interpreter/schemas/report-interpretation.schema';
 import { User, UserDocument } from '../../core/users/schemas/user.schema';
-import { StorageService } from '../../storage/storage.service';
-import { AuditLogService } from '../../audit-log/audit-log.service';
-import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { QueryAdminReportsDto } from './dto/query-admin-reports.dto';
 import {
   AdminReportResponseDto,
   ProcessingMethod,
 } from './dto/admin-report-response.dto';
-
-// MedicalRecord has no stored mimetype (TRD data model) — infer a reasonable
-// Content-Type from its category for the raw-file endpoint, defaulting to a
-// generic binary stream rather than inventing an OCR/mimetype-detection pipeline.
-const CONTENT_TYPE_BY_RECORD_TYPE: Partial<Record<MedicalRecordType, string>> =
-  {
-    [MedicalRecordType.SCAN]: 'image/jpeg',
-  };
-const DEFAULT_CONTENT_TYPE = 'application/octet-stream';
 
 /**
  * How the values in a report were extracted: confirmed by a clinician beats
@@ -57,8 +43,6 @@ export class AdminReportsService {
     @InjectModel(ReportInterpretation.name)
     private readonly reportInterpretationModel: Model<ReportInterpretationDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
-    private readonly storageService: StorageService,
-    private readonly auditLogService: AuditLogService,
   ) {}
 
   async findAll(
@@ -109,32 +93,6 @@ export class AdminReportsService {
       this.userModel.findById(record.patientId).exec(),
     ]);
     return this.toResponse(record, interpretation ?? undefined, patient ?? undefined);
-  }
-
-  /** The decrypted source file — refused while the record has no consent token. */
-  async getFile(
-    id: string,
-    actorId: string,
-  ): Promise<{ buffer: Buffer; contentType: string }> {
-    const record = await this.getRecordOrThrow(id);
-    const patient = await this.userModel.findById(record.patientId).select('consent').lean().exec();
-    const consent = consentStatusOf(record, patient?.consent);
-    if (consent.status !== 'verified') {
-      await this.auditLogService.record({
-        actorId,
-        action: AuditAction.RECORD_ACCESS_BLOCKED,
-        targetType: 'MedicalRecord',
-        targetId: record.id,
-        metadata: { attempted: 'view_file', reason: consent.detail },
-      });
-      throw new ForbiddenException(`This record is locked: ${consent.detail.toLowerCase()}.`);
-    }
-
-    const buffer = await this.storageService.read(record.fileRef);
-    const contentType =
-      record.mimeType ?? CONTENT_TYPE_BY_RECORD_TYPE[record.type] ?? DEFAULT_CONTENT_TYPE;
-
-    return { buffer, contentType };
   }
 
   private toResponse(
