@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Transaction, TransactionDocument, TransactionStatus } from '../../core/payments/schemas/transaction.schema';
@@ -14,6 +19,13 @@ import {
   settlementRows,
   splitPayment,
 } from './finance-ledger';
+
+/** Money that was taken, all or part of which is still kept. */
+const REFUNDABLE = [
+  TransactionStatus.SUCCESSFUL,
+  TransactionStatus.PARTIALLY_REFUNDED,
+];
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 @Injectable()
 export class AdminPaymentsService {
@@ -40,6 +52,10 @@ export class AdminPaymentsService {
     return transactions.map((t) => this.toResponse(t));
   }
 
+  /**
+   * Records money given back, in full or in part, never more than was paid.
+   * No payment gateway is connected: the money itself is returned outside AYUVA.
+   */
   async refund(id: string, dto: RefundPaymentDto): Promise<AdminPaymentResponseDto> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('Transaction not found');
@@ -49,17 +65,48 @@ export class AdminPaymentsService {
       throw new NotFoundException('Transaction not found');
     }
 
-    const refundAmount = dto.amount ?? transaction.amount;
-    transaction.status =
-      refundAmount < transaction.amount
-        ? TransactionStatus.PARTIALLY_REFUNDED
-        : TransactionStatus.REFUNDED;
-    transaction.refundedAt = new Date();
-    transaction.refundAmount = refundAmount;
-    transaction.refundReason = dto.reason;
-    await transaction.save();
+    if (!REFUNDABLE.includes(transaction.status))
+      throw new BadRequestException(
+        transaction.status === TransactionStatus.REFUNDED
+          ? 'This payment has already been refunded in full'
+          : 'Only a payment that went through can be refunded',
+      );
+    const before = transaction.refundAmount ?? 0;
+    const left = round2(transaction.amount - before);
+    const refund = dto.amount ?? left;
+    if (!(refund > 0) || refund > left)
+      throw new BadRequestException(
+        `Up to ${left} ${transaction.currency} of this payment can still be refunded`,
+      );
 
-    return this.toResponse(transaction);
+    const total = round2(before + refund);
+    const saved = await this.transactionModel
+      .findOneAndUpdate(
+        // Unchanged since it was read: two clicks can't refund twice.
+        {
+          _id: transaction._id,
+          status: transaction.status,
+          refundAmount: transaction.refundAmount ?? null,
+        },
+        {
+          $set: {
+            status:
+              total < transaction.amount
+                ? TransactionStatus.PARTIALLY_REFUNDED
+                : TransactionStatus.REFUNDED,
+            refundedAt: new Date(),
+            refundAmount: total,
+            refundReason: dto.reason,
+          },
+        },
+        { new: true },
+      )
+      .exec();
+    if (!saved)
+      throw new ConflictException(
+        'This payment was just refunded by someone else. Refresh to see it.',
+      );
+    return this.toResponse(saved);
   }
 
   /** Marks collected fees as paid out to the partner; drives the payout status shown in the Partner Portal (P06). */

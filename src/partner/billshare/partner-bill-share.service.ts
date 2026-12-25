@@ -13,6 +13,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
+import { escapeRegExp } from '../../common/utils/regex.util';
 import {
   FamilyAccess,
   FamilyAccessDocument,
@@ -103,6 +104,23 @@ export interface BillFacts {
   date: Date;
 }
 
+/** Whose bills a support chat may touch: the patients it is about, or the partner who asked. */
+export type BillScope =
+  { patientIds: Types.ObjectId[] } | { providerId: Types.ObjectId };
+
+/** One bill in the support desk's list. */
+export interface BillRow {
+  kind: BillKind;
+  id: string;
+  label: string;
+  number: string;
+  providerName: string;
+  patientName: string;
+  /** What was paid, or given back on a refund voucher; null when only the bill itself works it out. */
+  amount: number | null;
+  at: string;
+}
+
 /** The text a WhatsApp message starts with: facility, number, amount paid, link. */
 export function billMessage(
   facility: string,
@@ -166,18 +184,8 @@ export class PartnerBillShareService {
     this.allow(actor, kind);
     const bill = await this.facts(actor, kind, id);
     const who = await this.recipient(actor.provider._id, bill.patientId);
-    const token = randomBytes(24).toString('base64url');
-    const expiresAt = new Date(Date.now() + BILL_LINK_DAYS * 86_400_000);
-    await this.linkModel.create({
-      providerId: actor.provider._id,
-      kind,
-      targetId: new Types.ObjectId(id),
-      tokenHash: hash(token),
-      expiresAt,
-      createdByName: actor.member.fullName,
-    });
+    const { url, expiresAt } = await this.link(actor, kind, id);
     await this.log(actor, kind, id, bill, 'link');
-    const url = `${this.config.get<string>('frontend.url') ?? ''}/b/${token}`;
     return {
       label: bill.label,
       number: bill.number,
@@ -205,9 +213,7 @@ export class PartnerBillShareService {
       patientId: who.vaultId,
       buffer,
       fileName: `${bill.label} ${bill.number} - ${facility}.pdf`,
-      // Kept with insurance papers: that is where a claim needs it, and
-      // installed app versions don't know a folder of its own.
-      type: MedicalRecordType.INSURANCE,
+      type: MedicalRecordType.BILL,
       providerName: facility,
       procedureType: `${bill.label} ${bill.number}`,
       recordDate: bill.date,
@@ -276,6 +282,261 @@ export class PartnerBillShareService {
       );
     await this.log(actor, kind, id, bill, 'email');
     return { sentTo: address };
+  }
+
+  // ── AYUVA's support desk ────────────────────────────────────────────────
+
+  /** The newest bills in a support chat's scope, or the ones with this number. */
+  async billsFor(
+    scope: BillScope,
+    opts: { number?: string; limit?: number } = {},
+  ): Promise<BillRow[]> {
+    const limit = opts.limit ?? 6;
+    const who =
+      'providerId' in scope
+        ? { providerId: scope.providerId }
+        : { patientId: { $in: scope.patientIds } };
+    const wanted = opts.number?.trim();
+    const exact = wanted && {
+      $regex: `^${escapeRegExp(wanted)}$`,
+      $options: 'i',
+    };
+    const numbered = (...fields: string[]) =>
+      exact ? { $or: fields.map((f) => ({ [f]: exact })) } : {};
+    // "AYV-1A2B3C4D" is the end of the payment's own id.
+    const online = /^AYV-([0-9a-f]{8})$/i.exec(wanted ?? '')?.[1];
+
+    const [payments, transactions, dispenses, orders, admissions] =
+      await Promise.all([
+        this.paymentModel
+          .find({
+            ...who,
+            voidedAt: null,
+            ...numbered('receiptNo', 'invoiceNo'),
+          })
+          .sort({ receivedAt: -1 })
+          .limit(limit * 2)
+          .lean()
+          .exec(),
+        wanted && !online
+          ? []
+          : this.txModel
+              .find({
+                ...who,
+                status: {
+                  $nin: [TransactionStatus.PENDING, TransactionStatus.FAILED],
+                },
+                ...(online && {
+                  $expr: {
+                    $regexMatch: {
+                      input: { $toString: '$_id' },
+                      regex: `${online.toLowerCase()}$`,
+                    },
+                  },
+                }),
+              })
+              .sort({ createdAt: -1 })
+              .limit(limit)
+              .lean()
+              .exec(),
+        this.dispenseModel
+          .find({
+            ...who,
+            billedTo: 'counter',
+            ...numbered('dispenseNo', 'receiptNo'),
+          })
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+          .exec(),
+        this.orderModel
+          .find({
+            ...who,
+            'payment.status': 'paid',
+            ...numbered('orderNo', 'payment.receiptNo'),
+          })
+          .select(
+            'orderNo patientId patientName providerId payment total createdAt',
+          )
+          .sort({ createdAt: -1 })
+          .limit(limit)
+          .lean()
+          .exec(),
+        this.admissionModel
+          .find({ ...who, ...numbered('admissionNo') })
+          .select(
+            'admissionNo patientId patientName providerId dischargedAt createdAt',
+          )
+          .sort({ createdAt: -1 })
+          .limit(wanted ? limit : 2)
+          .lean()
+          .exec(),
+      ]);
+
+    const names = new Map(
+      (
+        await this.providerModel
+          .find({
+            _id: {
+              $in: [
+                ...payments,
+                ...transactions,
+                ...dispenses,
+                ...orders,
+                ...admissions,
+              ].map((b) => b.providerId),
+            },
+          })
+          .select('name')
+          .lean()
+          .exec()
+      ).map((p) => [p._id.toString(), p.name]),
+    );
+    const payers = new Map(
+      transactions.length
+        ? (
+            await this.userModel
+              .find({ _id: { $in: transactions.map((t) => t.patientId) } })
+              .select('fullName')
+              .lean()
+              .exec()
+          ).map((u) => [u._id.toString(), u.fullName])
+        : [],
+    );
+    const at = (d?: Date) => (d ?? new Date(0)).toISOString();
+    const provider = (id: Types.ObjectId) =>
+      names.get(id.toString()) ?? 'Unknown organisation';
+    // A pharmacy sale makes a receipt too: list the itemised bill, not both.
+    const sold = new Set(dispenses.map((d) => d.receiptId?.toString()));
+
+    const rows: BillRow[] = [
+      ...payments
+        .filter((p) => !sold.has(p._id.toString()))
+        .map((p) => ({
+          kind: 'payment' as const,
+          id: p._id.toString(),
+          label: p.refunded > 0 ? 'Refund voucher' : 'Receipt',
+          number: p.invoiceNo ?? p.receiptNo,
+          providerName: provider(p.providerId),
+          patientName: p.patientName,
+          amount: p.refunded || p.total,
+          at: at(p.receivedAt),
+        })),
+      ...transactions.map((t) => ({
+        kind: 'online' as const,
+        id: t._id.toString(),
+        label: t.refundAmount ? 'Refund voucher' : 'Receipt',
+        number: `AYV-${t._id.toString().slice(-8).toUpperCase()}`,
+        providerName: provider(t.providerId),
+        patientName: payers.get(t.patientId.toString()) ?? 'Patient',
+        amount: t.refundAmount || t.amount,
+        at: at(t.paidAt ?? t.createdAt),
+      })),
+      ...dispenses.map((d) => ({
+        kind: 'pharmacy' as const,
+        id: d._id.toString(),
+        label: 'Pharmacy bill',
+        number: d.dispenseNo,
+        providerName: provider(d.providerId),
+        patientName: d.patientName,
+        amount: d.amount,
+        at: at(d.createdAt),
+      })),
+      ...orders.map((o) => ({
+        kind: 'lab' as const,
+        id: o._id.toString(),
+        label: 'Lab receipt',
+        number: o.payment?.receiptNo ?? o.orderNo,
+        providerName: provider(o.providerId),
+        patientName: o.patientName,
+        amount: o.total,
+        at: at(o.payment?.paidAt ?? o.createdAt),
+      })),
+      ...admissions.map((a) => ({
+        kind: 'admission' as const,
+        id: a._id.toString(),
+        label: a.dischargedAt ? 'Final bill' : 'Interim bill',
+        number: a.admissionNo,
+        providerName: provider(a.providerId),
+        patientName: a.patientName,
+        amount: null,
+        at: at(a.dischargedAt ?? a.createdAt),
+      })),
+    ];
+    return rows.sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
+  }
+
+  /** The same 7-day link the desk makes, for a bill inside the support chat's scope. */
+  async shareForSupport(
+    scope: BillScope,
+    kind: BillKind,
+    id: string,
+    byName: string,
+  ) {
+    const bill = await this.owner(kind, id);
+    const inScope =
+      bill &&
+      ('providerId' in scope
+        ? scope.providerId.equals(bill.providerId)
+        : scope.patientIds.some((p) => bill.patientId?.equals(p)));
+    const provider = inScope
+      ? await this.providerModel.findById(bill.providerId).exec()
+      : null;
+    if (!provider) throw new NotFoundException('Bill not found');
+    const actor = {
+      provider,
+      permissions: MAY_SHARE[kind],
+      member: { fullName: byName },
+    } as unknown as PartnerActor;
+    const facts = await this.facts(actor, kind, id);
+    const who = await this.recipient(provider._id, facts.patientId);
+    const { url, expiresAt } = await this.link(actor, kind, id);
+    return {
+      label: facts.label,
+      number: facts.number,
+      providerName: provider.name,
+      url,
+      expiresAt: expiresAt.toISOString(),
+      message: billMessage(provider.name, facts, url),
+      phone: who.phone,
+    };
+  }
+
+  private async owner(
+    kind: BillKind,
+    id: string,
+  ): Promise<{
+    providerId: Types.ObjectId;
+    patientId?: Types.ObjectId;
+  } | null> {
+    const model = {
+      payment: this.paymentModel,
+      online: this.txModel,
+      pharmacy: this.dispenseModel,
+      lab: this.orderModel,
+      admission: this.admissionModel,
+    }[kind] as unknown as Model<{
+      providerId: Types.ObjectId;
+      patientId?: Types.ObjectId;
+    }>;
+    return model.findById(id).select('providerId patientId').lean().exec();
+  }
+
+  private async link(actor: PartnerActor, kind: BillKind, id: string) {
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = new Date(Date.now() + BILL_LINK_DAYS * 86_400_000);
+    await this.linkModel.create({
+      providerId: actor.provider._id,
+      kind,
+      targetId: new Types.ObjectId(id),
+      tokenHash: hash(token),
+      expiresAt,
+      createdByName: actor.member.fullName,
+    });
+    return {
+      url: `${this.config.get<string>('frontend.url') ?? ''}/b/${token}`,
+      expiresAt,
+    };
   }
 
   // ── The page a link opens ───────────────────────────────────────────────

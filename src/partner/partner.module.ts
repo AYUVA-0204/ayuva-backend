@@ -614,5 +614,7 @@ import {
     PartnerOverviewService,
     TelemetryIngestGateway,
   ],
+  // For live support: who a member is, and sending a patient their bill.
+  exports: [PartnerContextService, PartnerBillShareService],
 })
 export class PartnerModule {}

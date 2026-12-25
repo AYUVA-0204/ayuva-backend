@@ -151,6 +151,13 @@ export enum AuditAction {
   PARTNER_BLOOD_BANK = 'partner_blood_bank',
   // A bag refused at cross-match or at the bedside because it was the wrong one.
   PARTNER_BLOOD_MISMATCH = 'partner_blood_mismatch',
+  // Live support: a chat handed to AYUVA's team, who read and answered it, and
+  // what they sent from it (refunds are ADMIN_PAYMENT_REFUND).
+  SUPPORT_TICKET_OPENED = 'support_ticket_opened',
+  SUPPORT_TICKET_VIEW = 'support_ticket_view',
+  SUPPORT_TICKET_TAKEN = 'support_ticket_taken',
+  SUPPORT_TICKET_CLOSED = 'support_ticket_closed',
+  SUPPORT_RECEIPT_SENT = 'support_receipt_sent',
 }
 
 export type AuditLogDocument = HydratedDocument<AuditLog>;

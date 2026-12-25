@@ -57,8 +57,10 @@ function rawText(data: RawData): string {
 
 /**
  * The Admin Panel's live connection: the system graph twice a second while
- * an admin has it open, and, for admins who run Operations, a live tail of
- * the (redacted) application log for the service they are investigating.
+ * an admin has it open; for admins who run Operations, word of each support
+ * chat that changes and a live tail of the (redacted) application log for the
+ * service they are investigating; and for those who look after appointments,
+ * word that a booking somewhere has changed.
  * The first message carries the access token, as on the partner socket.
  */
 @Injectable()
@@ -93,6 +95,11 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
       this.exceptions.onChange((items, fresh) => {
         for (const c of this.conns)
           if (c.userId) this.send(c, { t: 'exceptions', items, fresh });
+      }),
+      // Which chat changed, no more: the desk re-reads it under its own permissions.
+      this.bus.onSupport((e) => {
+        for (const c of this.conns)
+          if (c.canLogs) this.send(c, { t: 'support', ...e });
       }),
       this.bus.onChange((e) => {
         if (e.topics.includes('appointments') || e.topics.includes('lab'))

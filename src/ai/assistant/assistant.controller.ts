@@ -85,6 +85,7 @@ export class MobileAiController {
         createdAt: new Date().toISOString(),
       },
       suggestedActions: result.suggestedActions,
+      ...(result.handoff && { handoff: result.handoff }),
     };
   }
 }
