@@ -111,6 +111,10 @@ export class Appointment {
   @Prop({ type: String, enum: ['app', 'desk'] })
   source?: 'app' | 'desk';
 
+  // The app banner (Growth Studio Ads) the patient tapped before booking this.
+  @Prop({ type: SchemaTypes.ObjectId, index: true, sparse: true })
+  adCampaignId?: Types.ObjectId;
+
   // A video consultation: booked as one at the desk, or the doctor opened a video room for it.
   @Prop({ type: String, enum: ['in_person', 'video'] })
   consultMode?: 'in_person' | 'video';

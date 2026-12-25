@@ -26,7 +26,7 @@ export const ADMIN_MODULE_RESOURCES = {
   content: ['content'],
   payments: ['payments', 'invoices', 'finance'],
   subscriptions: ['payments', 'finance'],
-  growth: ['growth'],
+  ads: ['growth'],
   founder: ['founder'],
   'admin-users': ['admin_users'],
   roles: ['roles'],

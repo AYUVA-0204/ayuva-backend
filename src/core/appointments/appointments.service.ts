@@ -35,6 +35,7 @@ import { SharingService } from '../sharing/sharing.service';
 import { PartnerNotifierService } from '../../partner/notify/partner-notifier.service';
 import { PartnerTrigger } from '../../partner/notify/partner-triggers';
 import { LiveBus } from '../../common/live/live-bus.service';
+import { AdsService } from '../../ads/ads.service';
 
 export type AppointmentsScope = 'upcoming' | 'past';
 
@@ -61,11 +62,16 @@ export class AppointmentsService {
     // Keeps partner dashboards live; optional for the same reason.
     @Optional()
     private readonly live?: LiveBus,
+    // Which app banner led to a booking; optional for the same reason.
+    @Optional()
+    private readonly ads?: AdsService,
   ) {}
 
+  /** `bookedBy` is whoever holds the phone: the patient, or their guardian. */
   async create(
     userId: string,
     dto: CreateAppointmentDto,
+    bookedBy = userId,
   ): Promise<AppointmentResponseDto> {
     const provider = await this.providerModel.findOne({
       _id: dto.providerId,
@@ -100,12 +106,17 @@ export class AppointmentsService {
 
     await this.rejectIfPast(slot);
 
+    // Only for the sponsor's report: never a reason for a booking to fail.
+    const adCampaignId = await this.ads
+      ?.behind(bookedBy, dto)
+      .catch(() => undefined);
     try {
       const appointment = await this.appointmentModel.create({
         patientId: userId,
         providerId: dto.providerId,
         slotId: slot.id,
         source: 'app',
+        ...(adCampaignId && { adCampaignId }),
         ...(dto.reason && { reason: dto.reason }),
         ...(dto.consultMode && { consultMode: dto.consultMode }),
         // Partners who require approval get a REQUESTED booking to accept/reject (Partner Portal P05).

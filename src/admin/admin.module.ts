@@ -16,7 +16,6 @@ import { AdminContentModule } from './content/admin-content.module';
 import { AdminOperationsModule } from './operations/admin-operations.module';
 import { AdminMarketplaceModule } from './marketplace/admin-marketplace.module';
 import { AdminAiControlModule } from './ai-control/admin-ai-control.module';
-import { AdminGrowthModule } from './growth/admin-growth.module';
 import { AdminFounderModule } from './founder/admin-founder.module';
 import { AdminIntegrationsModule } from './integrations/admin-integrations.module';
 import { AdminAuditExplorerModule } from './audit-explorer/admin-audit-explorer.module';
@@ -46,7 +45,6 @@ import { AdminSessionsModule } from './sessions/admin-sessions.module';
     AdminOperationsModule,
     AdminMarketplaceModule,
     AdminAiControlModule,
-    AdminGrowthModule,
     AdminFounderModule,
     AdminIntegrationsModule,
     AdminAuditExplorerModule,

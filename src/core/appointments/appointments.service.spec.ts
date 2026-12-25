@@ -35,6 +35,7 @@ function buildService() {
     syncVisitExpiry: jest.fn().mockResolvedValue(undefined),
   };
   const partnerNotifier = { emit: jest.fn().mockResolvedValue(undefined) };
+  const ads = { behind: jest.fn().mockResolvedValue(undefined) };
   const service = new AppointmentsService(
     appointmentModel as any,
     slotModel as any,
@@ -42,9 +43,12 @@ function buildService() {
     reminderQueueService as any,
     sharingService as any,
     partnerNotifier as any,
+    undefined,
+    ads as any,
   );
   return {
     service,
+    ads,
     appointmentModel,
     slotModel,
     providerModel,
@@ -209,6 +213,51 @@ describe('AppointmentsService', () => {
         expect.not.objectContaining({ consultMode: expect.anything() }),
       );
       expect(res.consultMode).toBe('in_person');
+    });
+
+    describe('after a tap on an app banner', () => {
+      const booking = { providerId: PROVIDER_ID, slotId: SLOT_ID };
+      function ready() {
+        const made = buildService();
+        made.providerModel.findOne.mockResolvedValue({
+          id: PROVIDER_ID,
+          status: ProviderStatus.ACTIVE,
+        });
+        made.slotModel.findOneAndUpdate.mockResolvedValue({
+          id: SLOT_ID,
+          date: new Date('2999-01-01T00:00:00Z'),
+          time: '10:00',
+        });
+        made.appointmentModel.create.mockImplementation(async (doc) => ({
+          ...doc,
+          id: 'appt-1',
+          providerId: new Types.ObjectId(PROVIDER_ID),
+          status: AppointmentStatus.CONFIRMED,
+        }));
+        return made;
+      }
+
+      it('credits the banner the person holding the phone tapped', async () => {
+        const { service, ads, appointmentModel } = ready();
+        const banner = new Types.ObjectId();
+        ads.behind.mockResolvedValue(banner);
+
+        await service.create('child', booking, 'guardian');
+
+        expect(ads.behind).toHaveBeenCalledWith('guardian', booking);
+        expect(appointmentModel.create).toHaveBeenCalledWith(
+          expect.objectContaining({ patientId: 'child', adCampaignId: banner }),
+        );
+      });
+
+      it('books all the same when the banner can’t be looked up', async () => {
+        const { service, ads } = ready();
+        ads.behind.mockRejectedValue(new Error('database busy'));
+
+        await expect(service.create(USER_ID, booking)).resolves.toMatchObject({
+          id: 'appt-1',
+        });
+      });
     });
   });
 

@@ -12,6 +12,7 @@ import { AuthModule } from '../../auth/auth.module';
 import { NotificationsModule } from '../../notifications/notifications.module';
 import { SharingModule } from '../sharing/sharing.module';
 import { PartnerNotifyModule } from '../../partner/notify/partner-notify.module';
+import { AdsModule } from '../../ads/ads.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { PartnerNotifyModule } from '../../partner/notify/partner-notify.module'
     NotificationsModule,
     SharingModule,
     PartnerNotifyModule,
+    AdsModule,
     MongooseModule.forFeature([
       { name: Appointment.name, schema: AppointmentSchema },
       { name: AppointmentSlot.name, schema: AppointmentSlotSchema },

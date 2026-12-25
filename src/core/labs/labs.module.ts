@@ -26,6 +26,6 @@ import { AuthModule } from '../../auth/auth.module';
   ],
   controllers: [LabsController, TestsController],
   providers: [LabsService, TestsService],
-  exports: [MongooseModule],
+  exports: [MongooseModule, TestsService],
 })
 export class LabsModule {}
