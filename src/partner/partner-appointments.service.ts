@@ -462,6 +462,7 @@ export class PartnerAppointmentsService {
         patientId: patient._id,
         providerId: actor.provider._id,
         slotId: slot._id,
+        source: 'desk',
         status: AppointmentStatus.CONFIRMED,
         ...(member && { assignedMemberId: member._id, assignedName: member.fullName }),
         department: dto.department?.trim() || referral?.department || member?.department || undefined,
@@ -503,6 +504,7 @@ export class PartnerAppointmentsService {
         patientId: appointment.patientId,
         providerId: appointment.providerId,
         slotId: slot._id,
+        source: 'desk',
         status: AppointmentStatus.CONFIRMED,
         followUpOfId: appointment._id,
       });

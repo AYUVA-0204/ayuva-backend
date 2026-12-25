@@ -13,7 +13,9 @@ import { UserRole } from '../../core/users/schemas/user.schema';
 import { AppointmentsService } from '../../core/appointments/appointments.service';
 import { PatchAppointmentDto } from '../../core/appointments/dto/patch-appointment.dto';
 import { AppointmentResponseDto } from '../../core/appointments/dto/appointment-response.dto';
+import { AdminBookingsService } from './admin-bookings.service';
 import { QueryAdminAppointmentsDto } from './dto/query-admin-appointments.dto';
+import { QueryBookingFeedDto } from './dto/query-booking-feed.dto';
 
 @ApiTags('Admin - Appointments')
 @ApiBearerAuth()
@@ -22,7 +24,27 @@ import { QueryAdminAppointmentsDto } from './dto/query-admin-appointments.dto';
 @AdminArea('appointments')
 @Controller('admin/appointments')
 export class AdminAppointmentsController {
-  constructor(private readonly appointmentsService: AppointmentsService) {}
+  constructor(
+    private readonly appointmentsService: AppointmentsService,
+    private readonly bookings: AdminBookingsService,
+  ) {}
+
+  @Get('feed')
+  @ApiOperation({
+    summary:
+      'Bookings, consultations and lab orders across every hospital, clinic and lab: the newest first, or one day by time',
+  })
+  feed(@Query() query: QueryBookingFeedDto) {
+    return this.bookings.feed(query);
+  }
+
+  @Get('feed/now')
+  @ApiOperation({
+    summary: 'How many bookings, visits and video calls there are right now',
+  })
+  now() {
+    return this.bookings.now();
+  }
 
   @Get()
   @ApiOperation({

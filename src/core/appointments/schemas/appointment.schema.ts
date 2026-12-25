@@ -107,6 +107,10 @@ export class Appointment {
   @Prop()
   walkIn?: boolean;
 
+  // Where it was booked: by the patient in the app, or by the clinic. Unset on older bookings.
+  @Prop({ type: String, enum: ['app', 'desk'] })
+  source?: 'app' | 'desk';
+
   // A video consultation: booked as one at the desk, or the doctor opened a video room for it.
   @Prop({ type: String, enum: ['in_person', 'video'] })
   consultMode?: 'in_person' | 'video';
@@ -143,3 +147,6 @@ export class Appointment {
 }
 
 export const AppointmentSchema = SchemaFactory.createForClass(Appointment);
+// The admin bookings feed: the newest first, or one day's visits.
+AppointmentSchema.index({ createdAt: -1 });
+AppointmentSchema.index({ slotId: 1 });

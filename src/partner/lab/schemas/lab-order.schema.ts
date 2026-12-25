@@ -208,7 +208,12 @@ export class PartnerLabOrder {
   @Prop({ required: true, default: 'walk_in' })
   source: string;
 
-  @Prop({ type: SchemaTypes.ObjectId, ref: 'Appointment' })
+  @Prop({
+    type: SchemaTypes.ObjectId,
+    ref: 'Appointment',
+    index: true,
+    sparse: true,
+  })
   appointmentId?: Types.ObjectId;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Referral' })
@@ -329,4 +334,5 @@ export class PartnerLabOrder {
 export const PartnerLabOrderSchema =
   SchemaFactory.createForClass(PartnerLabOrder);
 PartnerLabOrderSchema.index({ providerId: 1, status: 1, createdAt: -1 });
+PartnerLabOrderSchema.index({ createdAt: -1 });
 PartnerLabOrderSchema.index({ providerId: 1, 'samples.barcode': 1 });

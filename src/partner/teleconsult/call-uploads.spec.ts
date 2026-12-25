@@ -40,6 +40,7 @@ function setup(existing = 0, role: string | null = 'patient') {
     nil,
     nil,
     storage as never,
+    nil,
   );
   jest
     .spyOn(service, 'admit')

@@ -105,6 +105,7 @@ export class AppointmentsService {
         patientId: userId,
         providerId: dto.providerId,
         slotId: slot.id,
+        source: 'app',
         ...(dto.reason && { reason: dto.reason }),
         ...(dto.consultMode && { consultMode: dto.consultMode }),
         // Partners who require approval get a REQUESTED booking to accept/reject (Partner Portal P05).

@@ -220,6 +220,7 @@ export class PartnerVisitsService {
         patientId: patient._id,
         providerId: actor.provider._id,
         slotId: slot._id,
+        source: 'desk',
         status: AppointmentStatus.CONFIRMED,
         ...(member && {
           assignedMemberId: member._id,

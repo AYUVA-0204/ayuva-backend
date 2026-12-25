@@ -12,6 +12,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
+import { LiveBus } from '../../common/live/live-bus.service';
 import {
   Appointment,
   AppointmentDocument,
@@ -122,6 +123,7 @@ export class PartnerTeleconsultService {
     private readonly config: ConfigService,
     private readonly audit: AuditLogService,
     private readonly storage: StorageService,
+    private readonly live: LiveBus,
   ) {}
 
   /**
@@ -469,8 +471,8 @@ export class PartnerTeleconsultService {
   }
 
   async patientJoined(callId: string) {
-    await this.callModel
-      .updateOne(
+    const call = await this.callModel
+      .findOneAndUpdate(
         { _id: callId, status: { $ne: TeleconsultStatus.ENDED } },
         {
           $set: { status: TeleconsultStatus.LIVE },
@@ -478,15 +480,17 @@ export class PartnerTeleconsultService {
         },
       )
       .exec();
+    this.live.publish(call?.providerId, 'appointments');
   }
 
   async markEnded(callId: string) {
-    await this.callModel
-      .updateOne(
+    const call = await this.callModel
+      .findOneAndUpdate(
         { _id: callId },
         { $set: { status: TeleconsultStatus.ENDED, endedAt: new Date() } },
       )
       .exec();
+    this.live.publish(call?.providerId, 'appointments');
     for (const fn of this.endListeners) fn(callId);
   }
 
