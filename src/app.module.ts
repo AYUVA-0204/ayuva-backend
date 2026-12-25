@@ -12,6 +12,7 @@ import { PartnerModule } from './partner/partner.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { LiveModule } from './common/live/live.module';
 import { SupportModule } from './support/support.module';
+import { VedaModule } from './veda/veda.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { SupportModule } from './support/support.module';
     AdminModule,
     PartnerModule,
     SupportModule,
+    VedaModule,
   ],
 })
 export class AppModule {}
