@@ -35,6 +35,7 @@ import { SharingService } from '../sharing/sharing.service';
 import { PartnerNotifierService } from '../../partner/notify/partner-notifier.service';
 import { PartnerTrigger } from '../../partner/notify/partner-triggers';
 import { LiveBus } from '../../common/live/live-bus.service';
+import { onlineFee } from '../payments/online-fee';
 import { AdsService } from '../../ads/ads.service';
 
 export type AppointmentsScope = 'upcoming' | 'past';
@@ -580,6 +581,12 @@ export class AppointmentsService {
       arrivedAt: appointment.arrivedAt?.toISOString() ?? null,
       consultMode: appointment.consultMode ?? 'in_person',
       paymentStatus: appointment.paymentStatus ?? 'pending',
+      onlineFee:
+        provider &&
+        appointment.paymentStatus !== 'paid' &&
+        ACTIVE_STATUSES.includes(appointment.status)
+          ? onlineFee(appointment, provider)
+          : null,
     };
   }
 }

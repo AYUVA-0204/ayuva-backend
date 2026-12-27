@@ -18,9 +18,9 @@ import {
 } from '../appointments/schemas/appointment.schema';
 import {
   Provider,
-  ProviderCategory,
   ProviderDocument,
 } from '../providers/schemas/provider.schema';
+import { onlineFee } from './online-fee';
 import {
   RazorpayClient,
   RazorpayError,
@@ -107,18 +107,11 @@ export class OnlinePaymentsService {
 
     const provider = await this.providerModel.findById(visit.providerId).exec();
     if (!provider) throw new NotFoundException('Provider not found');
-    // The server doesn't hold the price of a test picked in the app.
-    if (provider.type === ProviderCategory.DIAGNOSTIC || visit.reason)
-      throw new BadRequestException('Tests are paid for at the lab');
-    const amount = round2(
-      visit.fee ??
-        (visit.consultMode === 'video'
-          ? (provider.videoConsultFee ?? provider.consultationFee)
-          : provider.consultationFee) ??
-        0,
-    );
-    if (amount < 1)
-      throw new BadRequestException('There is nothing to pay for this visit');
+    const amount = onlineFee(visit, provider);
+    if (amount === null)
+      throw new BadRequestException(
+        'This visit can’t be paid online. Please pay on site',
+      );
 
     // Trying again uses the same order, which can only ever be paid once.
     const open = await this.txModel
@@ -163,7 +156,8 @@ export class OnlinePaymentsService {
       amount: toPaise(amount),
       currency: 'INR',
       name: 'AYUVA',
-      description: `Consultation with ${provider.name}`,
+      // Razorpay needs no more than this: who the patient sees is health data.
+      description: 'Consultation fee',
     };
   }
 

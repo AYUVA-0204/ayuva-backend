@@ -220,7 +220,7 @@ describe('Online payments', () => {
 
   it('refuses tests, cancelled visits and other people’s visits', async () => {
     const lab = await book({}, ProviderCategory.DIAGNOSTIC);
-    await expect(svc.start(userId, lab.id)).rejects.toThrow('at the lab');
+    await expect(svc.start(userId, lab.id)).rejects.toThrow('pay on site');
     const off = await book({ status: AppointmentStatus.CANCELLED_BY_PATIENT });
     await expect(svc.start(userId, off.id)).rejects.toThrow('no longer');
     const mine = await book();

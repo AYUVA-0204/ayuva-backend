@@ -40,4 +40,12 @@ export class AppointmentResponseDto {
 
   @ApiProperty({ enum: ['pending', 'paid', 'failed', 'refunded'] })
   paymentStatus: string;
+
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description:
+      'Rupees the patient can still pay online for this visit; null when there is nothing to pay online',
+  })
+  onlineFee: number | null;
 }
