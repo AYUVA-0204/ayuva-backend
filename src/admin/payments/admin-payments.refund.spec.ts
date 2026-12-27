@@ -26,7 +26,13 @@ function serviceWith(tx: Record<string, any>) {
     }),
   };
   return {
-    svc: new AdminPaymentsService(model as any, {} as any, {} as any),
+    svc: new AdminPaymentsService(
+      model as any,
+      {} as any,
+      {} as any,
+      // Recorded by hand: nothing goes through a gateway.
+      { newRefund: () => null } as any,
+    ),
     doc,
     id: doc._id.toString() as string,
   };

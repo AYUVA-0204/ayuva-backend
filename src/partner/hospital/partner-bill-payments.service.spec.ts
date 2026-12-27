@@ -53,6 +53,7 @@ function build(opts: { wallet?: number; saveFails?: boolean } = {}) {
     } as never,
     { record: jest.fn().mockResolvedValue(undefined) } as never,
     { publish: jest.fn() } as never,
+    {} as never,
   );
   // Receipt numbering and the row shape have nothing to do with the money.
   Object.assign(service, {
@@ -234,6 +235,7 @@ describe('PartnerBillPaymentsService: refunds of online payments', () => {
       {} as never,
       { record: jest.fn().mockResolvedValue(undefined) } as never,
       { publish: jest.fn() } as never,
+      {} as never,
     );
     Object.assign(service, {
       txModel: {

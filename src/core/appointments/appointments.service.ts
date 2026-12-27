@@ -579,6 +579,7 @@ export class AppointmentsService {
       reminderEnabled: appointment.reminderEnabled,
       arrivedAt: appointment.arrivedAt?.toISOString() ?? null,
       consultMode: appointment.consultMode ?? 'in_person',
+      paymentStatus: appointment.paymentStatus ?? 'pending',
     };
   }
 }

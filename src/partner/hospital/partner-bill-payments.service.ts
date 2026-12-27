@@ -1,3 +1,4 @@
+import { OnlinePaymentsService } from '../../core/payments/online-payments.service';
 import {
   BadRequestException,
   ConflictException,
@@ -76,6 +77,7 @@ export class PartnerBillPaymentsService {
     private readonly patients: PartnerPatientsService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
+    private readonly online: OnlinePaymentsService,
   ) {}
 
   /** `walletApproved`: the patient has just approved this charge with their code. */
@@ -358,6 +360,10 @@ export class PartnerBillPaymentsService {
       r.destination ??
       (r.method === DeskPaymentMethod.AYUVA_CARE_PAY ? 'wallet' : 'original');
 
+    // To the wallet, the money stays with AYUVA; otherwise it goes back through Razorpay.
+    const sending =
+      destination === 'wallet' ? null : this.online.newRefund(tx, amount);
+
     // Only while the total refunded is still what was read above, so a double click can't refund twice.
     const saved = await this.txModel.updateOne(
       { _id: tx._id, refundAmount: tx.refundAmount ?? null },
@@ -377,6 +383,7 @@ export class PartnerBillPaymentsService {
             refundedBy: actor.member.fullName,
           },
         },
+        ...sending?.update,
       },
     );
     if (!saved.modifiedCount)
@@ -384,6 +391,7 @@ export class PartnerBillPaymentsService {
         'This payment was refunded a moment ago. Refresh the page before refunding again',
       );
 
+    if (sending) await this.online.send(tx._id, sending.key);
     if (destination === 'wallet') await this.addToWallet(tx.patientId, amount);
     await this.audit.record({
       actorId: actor.userId,

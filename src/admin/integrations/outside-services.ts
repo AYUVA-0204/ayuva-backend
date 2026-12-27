@@ -245,12 +245,12 @@ const CATALOG: Entry[] = [
   {
     key: 'payments',
     name: 'Online payments',
-    use: 'Paying in the app, split between the hospital or lab and AYUVA',
-    without:
-      'Not built yet, so these keys do nothing. Payments and refunds are only recorded.',
+    use: 'Paying the consultation fee in the app, and refunding it',
+    without: 'Patients pay at the clinic. Payments and refunds are only recorded.',
+    uses: [{ service: 'payments' }],
     options: [
       {
-        label: 'Razorpay Route',
+        label: 'Razorpay',
         variables: [
           {
             name: 'RAZORPAY_KEY_ID',
@@ -268,10 +268,10 @@ const CATALOG: Entry[] = [
       },
     ],
     steps: [
-      'Have Razorpay switch on Route for the account.',
-      'Each hospital and lab needs a linked account in Razorpay. Its ID is kept with the provider, not here.',
+      'In Razorpay, add a webhook to this server’s address followed by /api/v1/payments/razorpay/webhook, with the events payment.captured, refund.created, refund.processed and refund.failed.',
+      'Keys that start with rzp_test_ take no real money. Swap all three for live ones at launch.',
+      'Paying hospitals their share is not automatic yet: it is recorded on the Finance page.',
     ],
-    notBuilt: true,
   },
   {
     key: 'ai',

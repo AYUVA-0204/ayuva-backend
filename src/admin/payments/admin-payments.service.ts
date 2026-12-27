@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { OnlinePaymentsService } from '../../core/payments/online-payments.service';
 import { Transaction, TransactionDocument, TransactionStatus } from '../../core/payments/schemas/transaction.schema';
 import { Provider, ProviderDocument } from '../../core/providers/schemas/provider.schema';
 import { SystemSettings, SystemSettingsDocument } from '../settings/schemas/system-settings.schema';
@@ -36,6 +37,7 @@ export class AdminPaymentsService {
     private readonly providerModel: Model<ProviderDocument>,
     @InjectModel(SystemSettings.name)
     private readonly settingsModel: Model<SystemSettingsDocument>,
+    private readonly online: OnlinePaymentsService,
   ) {}
 
   async findAll(query: QueryAdminPaymentsDto): Promise<AdminPaymentResponseDto[]> {
@@ -53,8 +55,8 @@ export class AdminPaymentsService {
   }
 
   /**
-   * Records money given back, in full or in part, never more than was paid.
-   * No payment gateway is connected: the money itself is returned outside AYUVA.
+   * Gives money back, in full or in part, never more than was paid. A payment
+   * made in the app is returned through Razorpay; any other is only recorded.
    */
   async refund(id: string, dto: RefundPaymentDto): Promise<AdminPaymentResponseDto> {
     if (!Types.ObjectId.isValid(id)) {
@@ -80,6 +82,7 @@ export class AdminPaymentsService {
       );
 
     const total = round2(before + refund);
+    const sending = this.online.newRefund(transaction, refund);
     const saved = await this.transactionModel
       .findOneAndUpdate(
         // Unchanged since it was read: two clicks can't refund twice.
@@ -98,6 +101,7 @@ export class AdminPaymentsService {
             refundAmount: total,
             refundReason: dto.reason,
           },
+          ...sending?.update,
         },
         { new: true },
       )
@@ -106,6 +110,7 @@ export class AdminPaymentsService {
       throw new ConflictException(
         'This payment was just refunded by someone else. Refresh to see it.',
       );
+    if (sending) await this.online.send(saved._id, sending.key);
     return this.toResponse(saved);
   }
 

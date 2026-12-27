@@ -32,6 +32,7 @@ import { PartnerContextService } from './partner-context.service';
 import { PartnerRecordsService } from './partner-records.service';
 import { PartnerAppointmentsQueryDto, PartnerBookDto } from './dto/partner.dto';
 import { SharingService } from '../core/sharing/sharing.service';
+import { OnlinePaymentsService } from '../core/payments/online-payments.service';
 import { LiveBus } from '../common/live/live-bus.service';
 import {
   MemberStatus,
@@ -68,6 +69,7 @@ export class PartnerAppointmentsService {
     private readonly audit: AuditLogService,
     private readonly sharing: SharingService,
     private readonly live: LiveBus,
+    private readonly online: OnlinePaymentsService,
   ) {}
 
   async list(userId: string, query: PartnerAppointmentsQueryDto) {
@@ -176,6 +178,7 @@ export class PartnerAppointmentsService {
     appointment.cancelledAt = new Date();
     appointment.rejectionReason = reason;
     await appointment.save();
+    await this.online.visitDeclined(appointment._id);
     await this.releaseSlot(appointment.slotId);
     // People on the waitlist hear about the freed time.
     this.live.slotOpened(appointment.slotId.toString());

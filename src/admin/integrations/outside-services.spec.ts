@@ -66,14 +66,15 @@ describe('describeServices', () => {
     });
   });
 
-  it('never calls online payments on: the platform has no code for them', () => {
+  it('needs all three Razorpay settings before online payments are on', () => {
+    const keys = { RAZORPAY_KEY_ID: 'a', RAZORPAY_KEY_SECRET: 'b' };
+    expect(one('payments', keys)).toMatchObject({
+      state: 'off',
+      missing: { names: ['RAZORPAY_WEBHOOK_SECRET'] },
+    });
     expect(
-      one('payments', {
-        RAZORPAY_KEY_ID: 'a',
-        RAZORPAY_KEY_SECRET: 'b',
-        RAZORPAY_WEBHOOK_SECRET: 'c',
-      }),
-    ).toMatchObject({ state: 'not_built', via: null, missing: null });
+      one('payments', { ...keys, RAZORPAY_WEBHOOK_SECRET: 'c' }),
+    ).toMatchObject({ state: 'on', via: 'Razorpay' });
   });
 
   it('counts a localhost address as missing', () => {

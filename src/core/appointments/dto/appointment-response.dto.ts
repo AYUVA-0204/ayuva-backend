@@ -37,4 +37,7 @@ export class AppointmentResponseDto {
     description: 'In person, or a video consultation',
   })
   consultMode: 'in_person' | 'video';
+
+  @ApiProperty({ enum: ['pending', 'paid', 'failed', 'refunded'] })
+  paymentStatus: string;
 }

@@ -1,6 +1,6 @@
 /** Outside services this server sends through. */
 export type OutsideService =
-  'push' | 'push_ios' | 'whatsapp' | 'sms' | 'email' | 'ai';
+  'push' | 'push_ios' | 'whatsapp' | 'sms' | 'email' | 'ai' | 'payments';
 
 export interface LastUse {
   /** When the service last accepted something from this server. */

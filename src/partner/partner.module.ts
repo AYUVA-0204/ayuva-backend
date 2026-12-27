@@ -388,12 +388,15 @@ import {
  * RBAC, Security & Logs, Notification Center, clinical notes & E-Rx,
  * patient timeline, referrals, lab pipeline, wards, claims and analytics.
  */
+import { OnlinePaymentsModule } from '../core/payments/online-payments.module';
+
 @Module({
   imports: [
     AuthModule,
     AuditLogModule,
     NotificationsModule,
     MyPlanModule,
+    OnlinePaymentsModule,
     AdminProvidersModule,
     SharingModule,
     AiInteractionLogModule,

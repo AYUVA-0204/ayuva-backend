@@ -5,6 +5,7 @@ import { Provider, ProviderSchema } from '../../core/providers/schemas/provider.
 import { SystemSettings, SystemSettingsSchema } from '../settings/schemas/system-settings.schema';
 import { AdminPaymentsController } from './admin-payments.controller';
 import { AdminPaymentsService } from './admin-payments.service';
+import { OnlinePaymentsModule } from '../../core/payments/online-payments.module';
 import { AuthModule } from '../../auth/auth.module';
 import { AuditLogModule } from '../../audit-log/audit-log.module';
 
@@ -12,6 +13,7 @@ import { AuditLogModule } from '../../audit-log/audit-log.module';
   imports: [
     AuthModule,
     AuditLogModule,
+    OnlinePaymentsModule,
     MongooseModule.forFeature([
       { name: Transaction.name, schema: TransactionSchema },
       { name: Provider.name, schema: ProviderSchema },
