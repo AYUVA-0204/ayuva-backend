@@ -12,6 +12,7 @@ import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { PartnerDocumentsService } from '../documents/partner-documents.service';
 import { bedCharges } from './bed-charges';
+import { STANDARD_PRICES } from './standard-prices';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
 import {
@@ -165,6 +166,65 @@ export class PartnerChargesService {
       `Price changed: ${p.name}`,
     );
     return this.priceView(p);
+  }
+
+  /** The standard list with suggested prices, marking what's already on this hospital's list. */
+  async standardPrices(actor: PartnerActor) {
+    const have = await this.priceNames(actor);
+    return STANDARD_PRICES.map((p) => ({
+      ...p,
+      onList: have.has(p.name.toLowerCase()),
+    }));
+  }
+
+  /**
+   * Adds several items at once (the standard list, after the admin has set the
+   * prices). Items whose name is already on the list are skipped, not changed.
+   */
+  async addPrices(actor: PartnerActor, items: CreateServicePriceDto[]) {
+    const have = await this.priceNames(actor);
+    const fresh: CreateServicePriceDto[] = [];
+    const skipped: string[] = [];
+    for (const item of items) {
+      const key = item.name.trim().toLowerCase();
+      if (have.has(key)) skipped.push(item.name.trim());
+      else {
+        have.add(key);
+        fresh.push(item);
+      }
+    }
+    if (!fresh.length) return { added: [], skipped };
+    const rows = await this.priceModel.insertMany(
+      fresh.map((dto) => ({
+        providerId: actor.provider._id,
+        name: dto.name.trim(),
+        category: dto.category,
+        price: round2(dto.price),
+        unit: dto.unit?.trim() || 'each',
+        taxPct: dto.taxPct ?? 0,
+      })),
+    );
+    await this.record(
+      actor,
+      AuditAction.PARTNER_SETTINGS_UPDATE,
+      'PartnerServicePrice',
+      actor.provider.id as string,
+      `${rows.length} price${rows.length === 1 ? '' : 's'} added from the standard list`,
+    );
+    return {
+      added: rows.map((p) => this.priceView(p as PartnerServicePriceDocument)),
+      skipped,
+    };
+  }
+
+  /** Lower-cased names on this hospital's list, hidden items included (names are unique). */
+  private async priceNames(actor: PartnerActor) {
+    const rows = await this.priceModel
+      .find({ providerId: actor.provider._id })
+      .select('name')
+      .lean()
+      .exec();
+    return new Set(rows.map((r) => r.name.toLowerCase()));
   }
 
   // ── Charges ─────────────────────────────────────────────────────────────

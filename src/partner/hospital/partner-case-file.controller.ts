@@ -37,6 +37,7 @@ import { Perm } from '../rbac/partner-permissions';
 import {
   AddCaseEntryDto,
   DecideConsentDto,
+  DoctorSummaryReadyDto,
   GiveOpinionDto,
   RecordMedicineUseDto,
   RequestConsentDto,
@@ -161,6 +162,21 @@ export class PartnerCaseFileController {
     @Body() dto: StrikeEntryDto,
   ) {
     return this.files.strikeEntry(a, id, dto.reason);
+  }
+
+  @Post('admissions/:id/summary-ready')
+  @HttpCode(200)
+  @RequirePerm(Perm.WARDS_VIEW, Perm.CLINICAL_WRITE)
+  @ApiOperation({
+    summary:
+      'Mark the doctor summary ready (discharge readiness step 1), or take the mark back',
+  })
+  summaryReady(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: DoctorSummaryReadyDto,
+  ) {
+    return this.files.setSummaryReady(a, id, dto.ready);
   }
 
   @Post('admissions/:id/opinions')

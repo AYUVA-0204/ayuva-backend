@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsISO8601,
   IsMongoId,
@@ -70,6 +71,14 @@ export class StrikeEntryDto {
   @MinLength(3)
   @MaxLength(300)
   reason: string;
+}
+
+export class DoctorSummaryReadyDto {
+  @ApiProperty({
+    description: 'true marks the summary ready; false takes the mark back',
+  })
+  @IsBoolean()
+  ready: boolean;
 }
 
 export class RecordMedicineUseDto {

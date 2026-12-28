@@ -76,6 +76,8 @@ import { PartnerSecurityService } from './security/partner-security.service';
 import { PartnerDocumentsService } from './documents/partner-documents.service';
 import { PartnerLetterheadService } from './documents/partner-letterhead.service';
 import { PartnerLetterheadController } from './documents/partner-letterhead.controller';
+import { PartnerSetupService } from './setup/partner-setup.service';
+import { PartnerSetupController } from './setup/partner-setup.controller';
 import { PartnerRxPadService } from './clinical/partner-rx-pad.service';
 import { PartnerDeskService } from './clinical/partner-desk.service';
 import { PartnerChargesService } from './hospital/partner-charges.service';
@@ -489,6 +491,7 @@ import { OnlinePaymentsModule } from '../core/payments/online-payments.module';
     PartnerSecurityController,
     PartnerNotifyController,
     PartnerLetterheadController,
+    PartnerSetupController,
     PartnerRxPadController,
     PartnerVaultController,
     PartnerTeleconsultController,
@@ -556,6 +559,7 @@ import { OnlinePaymentsModule } from '../core/payments/online-payments.module';
     PartnerSecurityService,
     PartnerDocumentsService,
     PartnerLetterheadService,
+    PartnerSetupService,
     PartnerRxPadService,
     PartnerDeskService,
     PartnerChargesService,
