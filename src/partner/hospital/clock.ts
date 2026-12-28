@@ -58,6 +58,16 @@ export function dateStart(ymd: string, tz = zone()): Date {
   return dayStart(new Date(Date.UTC(y, m - 1, d, 12)), tz);
 }
 
+/** Today as an appointment slot's `date` (the local calendar day at 00:00 UTC) and `time` ("09:05"). */
+export function slotNow(d: Date, tz = zone()): { date: Date; time: string } {
+  const w = wallClock(d, tz);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: new Date(Date.UTC(w.year, w.month - 1, w.day)),
+    time: `${two(Math.floor(w.minutes / 60))}:${two(w.minutes % 60)}`,
+  };
+}
+
 /** "261104" for 4 Nov 2026 in the providers' zone — for case / visit numbers. */
 export function dayKey(d: Date, tz = zone()): string {
   const w = wallClock(d, tz);

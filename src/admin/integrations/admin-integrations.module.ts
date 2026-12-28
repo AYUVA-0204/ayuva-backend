@@ -1,21 +1,31 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { IntegrationConnector, IntegrationConnectorSchema } from './schemas/integration-connector.schema';
-import { WebhookLog, WebhookLogSchema } from './schemas/webhook-log.schema';
-import { AdminIntegrationsService } from './admin-integrations.service';
+import { ClaudeModule } from '../../ai/claude/claude.module';
+import {
+  Provider,
+  ProviderSchema,
+} from '../../core/providers/schemas/provider.schema';
+import { NotificationsModule } from '../../notifications/notifications.module';
+import {
+  PartnerWebhookDelivery,
+  PartnerWebhookDeliverySchema,
+} from '../../partner/notify/schemas/partner-webhook-delivery.schema';
 import { AdminIntegrationsController } from './admin-integrations.controller';
-import { AuditLogModule } from '../../audit-log/audit-log.module';
+import { AdminIntegrationsService } from './admin-integrations.service';
 
 @Module({
   imports: [
+    ClaudeModule,
+    NotificationsModule,
     MongooseModule.forFeature([
-      { name: IntegrationConnector.name, schema: IntegrationConnectorSchema },
-      { name: WebhookLog.name, schema: WebhookLogSchema },
+      {
+        name: PartnerWebhookDelivery.name,
+        schema: PartnerWebhookDeliverySchema,
+      },
+      { name: Provider.name, schema: ProviderSchema },
     ]),
-    AuditLogModule,
   ],
   controllers: [AdminIntegrationsController],
   providers: [AdminIntegrationsService],
-  exports: [AdminIntegrationsService],
 })
 export class AdminIntegrationsModule {}

@@ -35,6 +35,10 @@ import {
 } from './schemas/admission.schema';
 import { PartnerCapacityService } from './partner-capacity.service';
 import { PartnerClaimsService } from './partner-claims.service';
+import { PartnerBillPaymentsService } from './partner-bill-payments.service';
+import { PartnerVisitsService } from '../visits/partner-visits.service';
+import { PartnerErService } from './partner-er.service';
+import { PartnerCaseFileService } from './partner-case-file.service';
 import {
   AddBedsDto,
   AdmissionsQueryDto,
@@ -42,9 +46,20 @@ import {
   CreateWardDto,
   DischargeDto,
   SaveWardLayoutDto,
+  SetDietDto,
   TransferDto,
   UpdateWardDto,
 } from './dto/hospital.dto';
+
+/** "A-" → A-1, A-2…; "Ward-A-01" → Ward-A-01, Ward-A-02…: a number at the end is where the beds start. */
+export function bedLabels(prefix: string, count: number): string[] {
+  const [, stem, digits] = /^(.*?)(\d*)$/.exec(prefix)!;
+  const start = digits ? Number(digits) : 1;
+  return Array.from({ length: count }, (_, i) => {
+    const n = String(start + i);
+    return `${stem}${digits.startsWith('0') ? n.padStart(digits.length, '0') : n}`;
+  });
+}
 
 /** Inpatient / Ward Management: bed board, admissions, transfers and discharges. */
 @Injectable()
@@ -61,6 +76,10 @@ export class PartnerWardsService {
     private readonly audit: AuditLogService,
     private readonly capacity: PartnerCapacityService,
     private readonly claims: PartnerClaimsService,
+    private readonly receipts: PartnerBillPaymentsService,
+    private readonly visits: PartnerVisitsService,
+    private readonly er: PartnerErService,
+    private readonly caseFile: PartnerCaseFileService,
     private readonly live: LiveBus,
   ) {}
 
@@ -114,8 +133,10 @@ export class PartnerWardsService {
       type: dto.type ?? 'general',
       floor: dto.floor,
       genderPolicy: dto.genderPolicy ?? WardGender.MIXED,
-      beds: Array.from({ length: dto.bedCount }, (_, i) => ({
-        label: `${prefix}${i + 1}`,
+      dailyRate: dto.dailyRate || undefined,
+      bedTaxPct: dto.bedTaxPct || undefined,
+      beds: bedLabels(prefix, dto.bedCount).map((label) => ({
+        label,
         status: BedStatus.AVAILABLE,
       })),
     });
@@ -261,6 +282,31 @@ export class PartnerWardsService {
     return rows.map((a) => this.admissionResponse(a, claims.get(a.id) ?? null));
   }
 
+  /** Who was admitted and when, for billing staff, who can't open the wards. */
+  async stays(actor: PartnerActor) {
+    const rows = await this.admissionModel
+      .find({ providerId: actor.provider._id })
+      .sort({ admittedAt: -1 })
+      .limit(300)
+      .select('admissionNo patientId patientName status')
+      .exec();
+    return rows.map((a) => ({
+      id: a.id as string,
+      admissionNo: a.admissionNo,
+      patientId: a.patientId?.toString() ?? null,
+      patientName: a.patientName,
+      status: a.status,
+    }));
+  }
+
+  async getAdmission(actor: PartnerActor, id: string) {
+    const a = await this.loadAdmission(actor, id);
+    const claims = await this.claims.latestByAdmission(actor.provider._id, [
+      a._id,
+    ]);
+    return this.admissionResponse(a, claims.get(a.id) ?? null);
+  }
+
   async admit(actor: PartnerActor, dto: AdmitDto) {
     let patientId: Types.ObjectId | undefined;
     let patientName = dto.patientName?.trim();
@@ -286,8 +332,15 @@ export class PartnerWardsService {
       ? await this.activeMember(actor, dto.attendingMemberId)
       : undefined;
     this.assertWardAdmits(await this.loadWard(actor, dto.wardId), dto.gender);
+    const visit = dto.appointmentId
+      ? await this.visits.forAdmission(actor, dto.appointmentId, patientId)
+      : null;
+    const emergency = dto.erVisitId
+      ? await this.er.forAdmission(actor, dto.erVisitId)
+      : null;
 
     const admissionId = new Types.ObjectId();
+    const admittedAt = new Date();
     const ward = await this.claimBed(actor, dto.wardId, dto.bedId, admissionId);
     const bed = ward.beds.find((b) => b._id.toString() === dto.bedId)!;
     let admission: AdmissionDocument;
@@ -309,11 +362,17 @@ export class PartnerWardsService {
         attendingMemberId: attending?._id,
         attendingName: attending?.fullName,
         reason: dto.reason ?? '',
-        admittedAt: new Date(),
+        allergies: patientId ? undefined : dto.allergies || undefined,
+        admissionType: dto.admissionType ?? 'planned',
+        mlcDetails:
+          dto.admissionType === 'mlc' ? dto.mlcDetails || undefined : undefined,
+        stay: [this.stayBed(ward, bed.label, admittedAt)],
+        admittedAt,
         expectedDischargeAt: dto.expectedDischargeAt
           ? new Date(dto.expectedDischargeAt)
           : undefined,
         admittedByName: actor.member.fullName,
+        appointmentId: visit?._id,
       });
     } catch (err) {
       await this.releaseBed(ward._id, bed._id, BedStatus.AVAILABLE);
@@ -330,8 +389,55 @@ export class PartnerWardsService {
       change: 'admitted',
       ward: admission.wardName,
       bed: admission.bedLabel,
+      ...(admission.admissionType !== 'planned' && {
+        type: admission.admissionType,
+      }),
     });
+    if (visit) await this.visits.carryToWard(actor, visit, admission._id);
+    if (emergency) await this.er.carryToWard(actor, emergency, admission);
+    if (dto.vitals && !visit && !emergency) {
+      await this.caseFile.seedInitialVitals(
+        actor,
+        admission._id,
+        dto.vitals,
+        actor.member.fullName,
+      );
+    }
+    const deposit = dto.deposit
+      ? await this.receipts.create(actor, {
+          admissionId: admission.id,
+          description: 'Advance deposit',
+          parts: [
+            {
+              method: dto.deposit.method as never,
+              amount: dto.deposit.amount,
+              reference: dto.deposit.reference,
+            },
+          ],
+        })
+      : null;
     await this.afterBedChange(actor);
+    return {
+      ...this.admissionResponse(admission),
+      depositReceiptNo: deposit?.receiptNo ?? null,
+    };
+  }
+
+  /** What the patient may eat. The bed board shows it so nobody is fed before a scan or an operation. */
+  async setDiet(actor: PartnerActor, id: string, dto: SetDietDto) {
+    const admission = await this.loadAdmission(actor, id);
+    if (admission.status !== AdmissionStatus.ADMITTED)
+      throw new BadRequestException('This patient is already discharged');
+    admission.diet = {
+      type: dto.type,
+      note: dto.note || undefined,
+      until: dto.until ? new Date(dto.until) : undefined,
+      at: new Date(),
+      byName: actor.member.fullName,
+    };
+    await admission.save();
+    await this.recordAdmission(actor, admission, { change: 'diet', diet: dto.type });
+    this.live.publish(actor.provider._id, 'wards');
     return this.admissionResponse(admission);
   }
 
@@ -341,15 +447,63 @@ export class PartnerWardsService {
       throw new BadRequestException(
         'Only an admitted patient can be transferred',
       );
-    if (
-      admission.wardId.toString() === dto.wardId &&
-      admission.bedId.toString() === dto.bedId
-    ) {
-      throw new BadRequestException('Choose a different bed');
-    }
     const attending = dto.attendingMemberId
       ? await this.activeMember(actor, dto.attendingMemberId)
       : undefined;
+    const sameBed =
+      (!dto.wardId && !dto.bedId) ||
+      (dto.wardId === admission.wardId.toString() &&
+        dto.bedId === admission.bedId.toString());
+
+    if (sameBed) {
+      const doctorChanged =
+        attending && !admission.attendingMemberId?.equals(attending._id);
+      const deptChanged =
+        dto.department && dto.department !== admission.department;
+      if (!doctorChanged && !deptChanged) {
+        throw new BadRequestException(
+          'Choose a different bed or a new attending doctor',
+        );
+      }
+      admission.transfers.push({
+        at: new Date(),
+        fromWardName: admission.wardName,
+        fromBedLabel: admission.bedLabel,
+        toWardName: admission.wardName,
+        toBedLabel: admission.bedLabel,
+        fromDepartment: admission.department,
+        toDepartment: dto.department ?? admission.department,
+        reason:
+          dto.reason ||
+          (attending ? `Handed over to ${attending.fullName}` : 'Doctor handover'),
+        byName: actor.member.fullName,
+      });
+      if (dto.department) admission.department = dto.department;
+      if (attending) {
+        admission.attendingMemberId = attending._id;
+        admission.attendingName = attending.fullName;
+      }
+      await admission.save();
+      await this.notifyChange(
+        actor,
+        admission,
+        'Doctor handover',
+        `${admission.patientName} (${admission.wardName} / ${admission.bedLabel}) handed over${attending ? ` to ${attending.fullName}` : ''}${dto.reason ? ` — ${dto.reason}` : ''}.`,
+        attending,
+      );
+      await this.recordAdmission(actor, admission, {
+        change: 'doctor_handover',
+        ward: admission.wardName,
+        bed: admission.bedLabel,
+        ...(attending ? { attending: attending.fullName } : {}),
+      });
+      await this.afterBedChange(actor);
+      return this.admissionResponse(admission);
+    }
+
+    if (!dto.wardId || !dto.bedId) {
+      throw new BadRequestException('Choose both the ward and bed');
+    }
     const gender = admission.gender ?? dto.gender;
     this.assertWardAdmits(await this.loadWard(actor, dto.wardId), gender);
     const newWard = await this.claimBed(
@@ -376,6 +530,9 @@ export class PartnerWardsService {
       reason: dto.reason,
       byName: actor.member.fullName,
     });
+    // From this minute the stay is charged at the new ward's rate.
+    if (admission.stay.length)
+      admission.stay.push(this.stayBed(newWard, newBed.label, new Date()));
     admission.wardId = newWard._id;
     admission.wardName = newWard.name;
     admission.bedId = newBed._id;
@@ -417,10 +574,16 @@ export class PartnerWardsService {
         'Only a patient with an Ayuva account can receive the summary in their vault',
       );
     }
+    admission.homeMedicines = await this.caseFile.homeMedicines(
+      admission,
+      dto.homeMedicines ?? [],
+    );
     admission.status = AdmissionStatus.DISCHARGED;
     admission.dischargedAt = new Date();
     admission.dischargeType = dto.type;
     admission.dischargeNote = dto.note ?? '';
+    admission.dischargeSignedBy =
+      dto.type === 'lama' ? dto.signedBy || undefined : undefined;
     await this.releaseBed(
       admission.wardId,
       admission.bedId,
@@ -432,6 +595,7 @@ export class PartnerWardsService {
         admission,
         actor.provider,
         await this.documents.brand(actor.provider),
+        await this.documents.keyFrames(admission.keyFrames),
       );
       const record = await this.documents.deliverToVault({
         patientId: admission.patientId,
@@ -453,6 +617,10 @@ export class PartnerWardsService {
       admission.vaultRecordId = record._id;
     }
     await admission.save();
+    // The stay's medicines and lab reports follow the summary to the patient's app.
+    const sent = dto.sendSummary
+      ? await this.caseFile.sendHome(actor, admission)
+      : null;
     await this.notifyChange(
       actor,
       admission,
@@ -466,9 +634,10 @@ export class PartnerWardsService {
       approval: 'Approved AI Length-of-Stay Forecast and Released Discharge Pipeline to Pharmacy/Billing',
       dischargeType: dto.type,
       summarySent: !!admission.vaultRecordId,
+      ...(sent && { homeMedicines: sent.medicines, labReports: sent.reports }),
     });
     await this.afterBedChange(actor);
-    return this.admissionResponse(admission);
+    return { ...this.admissionResponse(admission), sentHome: sent };
   }
 
   /** Bed census for the hospital dashboard. */
@@ -544,7 +713,9 @@ export class PartnerWardsService {
    * Male and female wards take only that gender, and need it recorded; mixed
    * wards take anyone. "Other" isn't refused anywhere — the care team decides.
    */
-  private assertWardAdmits(ward: WardDocument, gender: string | undefined) {
+  private assertWardAdmits(ward: WardDocument, recorded: string | undefined) {
+    // Some records say "Male", some "male".
+    const gender = recorded?.toLowerCase();
     const policy = ward.genderPolicy ?? WardGender.MIXED;
     if (policy === WardGender.MIXED) return;
     if (!gender)
@@ -562,14 +733,26 @@ export class PartnerWardsService {
       );
   }
 
+  private stayBed(ward: WardDocument, bedLabel: string, from: Date) {
+    return {
+      from,
+      wardName: ward.name,
+      bedLabel,
+      dailyRate: ward.dailyRate ?? 0,
+      taxPct: ward.bedTaxPct ?? 0,
+    };
+  }
+
   /** Appends `count` available beds, continuing the ward's label numbering. */
   private appendBeds(ward: WardDocument, count: number, prefix?: string) {
-    const p = prefix ?? ward.beds[0]?.label.replace(/\d+$/, '') ?? 'B-';
+    const first = ward.beds[0]?.label ?? 'B-1';
+    const digits = /\d*$/.exec(first)![0];
+    const p = prefix ?? first.slice(0, first.length - digits.length);
     const used = new Set(ward.beds.map((b) => b.label));
     let n = ward.beds.length;
     for (let added = 0; added < count;) {
       n += 1;
-      const label = `${p}${n}`;
+      const label = `${p}${digits.startsWith('0') ? String(n).padStart(digits.length, '0') : n}`;
       if (used.has(label)) continue;
       ward.beds.push({
         _id: new Types.ObjectId(),
@@ -780,6 +963,8 @@ export class PartnerWardsService {
       type: w.type,
       floor: w.floor ?? null,
       genderPolicy: w.genderPolicy ?? WardGender.MIXED,
+      dailyRate: w.dailyRate ?? null,
+      bedTaxPct: w.bedTaxPct ?? 0,
       layoutCols: w.layoutCols ?? null,
       beds: w.beds.map((b) => {
         const a = b.admissionId
@@ -800,11 +985,24 @@ export class PartnerWardsService {
                 expectedDischargeAt: a.expectedDischargeAt?.toISOString() ?? null,
                 attendingName: a.attendingName ?? null,
                 department: a.department ?? null,
+                admissionType: a.admissionType ?? 'planned',
+                diet: this.dietView(a),
               }
             : null,
         };
       }),
     };
+  }
+
+  private dietView(a: AdmissionDocument) {
+    return a.diet
+      ? {
+          type: a.diet.type,
+          note: a.diet.note ?? null,
+          until: a.diet.until?.toISOString() ?? null,
+          byName: a.diet.byName ?? null,
+        }
+      : null;
   }
 
   admissionResponse(
@@ -834,6 +1032,9 @@ export class PartnerWardsService {
         ? { id: a.attendingMemberId.toString(), name: a.attendingName ?? '' }
         : null,
       reason: a.reason,
+      admissionType: a.admissionType ?? 'planned',
+      mlcDetails: a.mlcDetails ?? null,
+      diet: this.dietView(a),
       admittedAt: a.admittedAt.toISOString(),
       expectedDischargeAt: a.expectedDischargeAt?.toISOString() ?? null,
       status: a.status,
@@ -858,7 +1059,16 @@ export class PartnerWardsService {
       })),
       admittedByName: a.admittedByName ?? null,
       // The latest insurance claim: tells the discharge desk if the patient is cleared.
-      insurance,
+      // Picked field by field so claim amounts never reach ward staff.
+      insurance: insurance
+        ? {
+            claimNo: insurance.claimNo,
+            status: insurance.status,
+            claimType: insurance.claimType,
+            payer: insurance.payer,
+            cleared: insurance.cleared,
+          }
+        : null,
     };
   }
 }

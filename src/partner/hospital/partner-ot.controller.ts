@@ -7,8 +7,11 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
+import { sendPdf } from './send-pdf';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -28,6 +31,9 @@ import {
   OtAvailabilityQueryDto,
   OtCasesQueryDto,
   OtChecklistDto,
+  OtDoctorShiftDto,
+  OtIntraOpDto,
+  OtLogConsumableDto,
   OtPostOpDto,
   OtStageDto,
   OtTimeDto,
@@ -75,6 +81,17 @@ export class PartnerOtController {
     return this.ot.list(a, q);
   }
 
+  @Get('list.pdf')
+  @RequirePerm(Perm.OT_VIEW)
+  @ApiOperation({ summary: 'Daily OT surgical schedule PDF' })
+  async listPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Query() q: OtCasesQueryDto,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.ot.listPdf(a, q));
+  }
+
   @Get('availability')
   @RequirePerm(Perm.OT_VIEW)
   @ApiOperation({
@@ -85,6 +102,20 @@ export class PartnerOtController {
     @Query() q: OtAvailabilityQueryDto,
   ) {
     return this.ot.availability(a, q);
+  }
+
+  @Post('availability/:memberId')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary: "Set a doctor's shift availability (Morning, Afternoon, On-Call) on a date",
+  })
+  setDoctorShift(
+    @PartnerCtx() a: PartnerActor,
+    @Param('memberId') memberId: string,
+    @Body() dto: OtDoctorShiftDto,
+  ) {
+    return this.ot.setDoctorShift(a, memberId, dto);
   }
 
   @Get('cases/:id')
@@ -157,6 +188,21 @@ export class PartnerOtController {
     return this.ot.time(a, id, dto);
   }
 
+  @Post('cases/:id/intra-op')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary:
+      'Update intraoperative blood loss (EBL), fluid balance, urine output, or surgical count verification',
+  })
+  intraOp(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtIntraOpDto,
+  ) {
+    return this.ot.intraOp(a, id, dto);
+  }
+
   @Post('cases/:id/post-op')
   @HttpCode(200)
   @RequirePerm(Perm.OT_MANAGE)
@@ -167,5 +213,27 @@ export class PartnerOtController {
     @Body() dto: OtPostOpDto,
   ) {
     return this.ot.postOp(a, id, dto);
+  }
+
+  @Post('cases/:id/consumables')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary: 'Log implants or consumables used from Central Supply onto the case and running bill',
+  })
+  logConsumable(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtLogConsumableDto,
+  ) {
+    return this.ot.logConsumable(a, id, dto);
+  }
+
+  @Post('cases/:id/notify-pacu')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({ summary: 'Notify PACU / Recovery bay team that the patient is ready' })
+  notifyPacu(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.ot.notifyPacu(a, id);
   }
 }

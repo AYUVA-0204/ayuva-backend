@@ -23,6 +23,8 @@ const API_PREFIX = 'api/v1';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: new AppLogger(),
+    // Razorpay signs the exact bytes it sends, so the webhook needs them unparsed.
+    rawBody: true,
   });
   const config = app.get(ConfigService);
 

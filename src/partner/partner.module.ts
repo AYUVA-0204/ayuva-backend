@@ -1,4 +1,9 @@
 import { Module } from '@nestjs/common';
+import {
+  BLOOD_BANK_CONTROLLERS,
+  BLOOD_BANK_MODELS,
+  BLOOD_BANK_SERVICES,
+} from './blood-bank';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
 import { AuditLogModule } from '../audit-log/audit-log.module';
@@ -71,6 +76,56 @@ import { PartnerSecurityService } from './security/partner-security.service';
 import { PartnerDocumentsService } from './documents/partner-documents.service';
 import { PartnerLetterheadService } from './documents/partner-letterhead.service';
 import { PartnerLetterheadController } from './documents/partner-letterhead.controller';
+import { PartnerRxPadService } from './clinical/partner-rx-pad.service';
+import { PartnerDeskService } from './clinical/partner-desk.service';
+import { PartnerChargesService } from './hospital/partner-charges.service';
+import { PartnerVaultService } from './vault/partner-vault.service';
+import { PartnerTeleconsultService } from './teleconsult/partner-teleconsult.service';
+import { TeleconsultGateway } from './teleconsult/teleconsult.gateway';
+import {
+  PartnerTeleconsultController,
+  PatientVideoCallController,
+  PublicTeleconsultController,
+} from './teleconsult/partner-teleconsult.controller';
+import { Teleconsult, TeleconsultSchema } from './teleconsult/schemas/teleconsult.schema';
+import { PartnerVaultController } from './vault/partner-vault.controller';
+import { VaultNote, VaultNoteSchema } from './vault/schemas/vault-note.schema';
+import { OrderSet, OrderSetSchema } from './vault/schemas/order-set.schema';
+import {
+  CaseLogEntry,
+  CaseLogEntrySchema,
+  CpdActivity,
+  CpdActivitySchema,
+  CpdGoal,
+  CpdGoalSchema,
+} from './vault/schemas/cpd.schema';
+import { PartnerCpdService } from './vault/partner-cpd.service';
+import { PartnerLabOutsourceService } from './lab/partner-lab-outsource.service';
+import { PartnerLabB2BService } from './lab/partner-lab-b2b.service';
+import {
+  LabB2BAccount,
+  LabB2BAccountSchema,
+} from './lab/schemas/b2b-account.schema';
+import {
+  ResultReview,
+  ResultReviewSchema,
+} from './clinical/schemas/result-review.schema';
+import { PartnerResultsReviewService } from './clinical/partner-results-review.service';
+import { PartnerOrderSetsService } from './vault/partner-order-sets.service';
+import { VaultFile, VaultFileSchema } from './vault/schemas/vault-file.schema';
+import {
+  PartnerServicePrice,
+  PartnerServicePriceSchema,
+} from './hospital/schemas/service-price.schema';
+import {
+  PartnerAdmissionCharge,
+  PartnerAdmissionChargeSchema,
+} from './hospital/schemas/admission-charge.schema';
+import {
+  PartnerCounter,
+  PartnerCounterSchema,
+} from './clinical/schemas/partner-counter.schema';
+import { PartnerRxPadController } from './clinical/partner-rx-pad.controller';
 import {
   ConsultationNote,
   ConsultationNoteSchema,
@@ -121,10 +176,15 @@ import {
   PartnerBillPayment,
   PartnerBillPaymentSchema,
 } from './hospital/schemas/bill-payment.schema';
+import {
+  PartnerWalletCharge,
+  PartnerWalletChargeSchema,
+} from './hospital/schemas/wallet-charge.schema';
 import { PartnerWardsService } from './hospital/partner-wards.service';
 import { PartnerClaimsService } from './hospital/partner-claims.service';
 import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
 import { PartnerBillPaymentsService } from './hospital/partner-bill-payments.service';
+import { PartnerWalletPayService } from './hospital/partner-wallet-pay.service';
 import { PartnerCapacityService } from './hospital/partner-capacity.service';
 import {
   StockItem,
@@ -156,6 +216,7 @@ import { RxRefillService } from './clinical/rx-refill.service';
 import { PartnerPreVisitService } from './clinical/partner-pre-visit.service';
 import { RecordViewKeysService } from './record-view-keys.service';
 import { PartnerDigestService } from './clinical/partner-digest.service';
+import { PartnerOverviewService } from './partner-overview.service';
 import { PartnerRecordViewController } from './record-view.controller';
 import {
   PrepPack,
@@ -229,8 +290,30 @@ import { PartnerStowService } from './lab/stow/partner-stow.service';
 import { StowController } from './lab/stow/stow.controller';
 import { TrendLink, TrendLinkSchema } from './lab/schemas/trend-link.schema';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
+import { FamilyAccess, FamilyAccessSchema } from '../core/family/schemas/family-access.schema';
+import { BillLink, BillLinkSchema } from './billshare/bill-link.schema';
+import { PartnerKeyFramesController } from './clinical/partner-key-frames.controller';
+import { PartnerKeyFramesService } from './clinical/partner-key-frames.service';
+import { PartnerBillShareService } from './billshare/partner-bill-share.service';
+import {
+  PartnerBillShareController,
+  PublicBillsController,
+} from './billshare/partner-bill-share.controller';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
+import {
+  PublicScansController,
+  ScanInvitesController,
+} from './lab/scan-invites.controller';
+import { PartnerPrintsService } from './hospital/partner-prints.service';
+import { ScanInvitesService } from './lab/scan-invites.service';
+import { ScanInvite, ScanInviteSchema } from './lab/schemas/scan-invite.schema';
 import { PublicTrendsController } from './lab/public-trends.controller';
+import { PublicCertificatesController } from './clinical/public-certificates.controller';
+import { PartnerCertificatesService } from './clinical/partner-certificates.service';
+import {
+  MedicalCertificate,
+  MedicalCertificateSchema,
+} from './clinical/schemas/medical-certificate.schema';
 import {
   LisIngestController,
   PartnerAnalysersController,
@@ -258,8 +341,46 @@ import {
 } from './hospital/schemas/telemetry.schema';
 import { PartnerTelemetryService } from './hospital/partner-telemetry.service';
 import { PartnerTelemetryController } from './hospital/partner-telemetry.controller';
+import {
+  PartnerCaseEntry,
+  PartnerCaseEntrySchema,
+  PartnerConsent,
+  PartnerConsentSchema,
+  PartnerMedicineUse,
+  PartnerMedicineUseSchema,
+} from './hospital/schemas/case-file.schema';
+import { PartnerCaseFileService } from './hospital/partner-case-file.service';
+import { PartnerVisitsService } from './visits/partner-visits.service';
+import { PartnerDepartmentsController } from './departments/partner-departments.controller';
+import { PartnerDepartmentsService } from './departments/partner-departments.service';
+import { PartnerErCardService } from './hospital/partner-er-card.service';
+import { PartnerPharmacySalesService } from './hospital/partner-pharmacy-sales.service';
+import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
+import { PartnerImagingReportService } from './lab/partner-imaging-report.service';
+import { PartnerLabCounterService } from './lab/partner-lab-counter.service';
+import { PartnerAfterRxService } from './clinical/partner-after-rx.service';
+import { InsuranceModule } from '../core/insurance/insurance.module';
+import {
+  EmergencyContact,
+  EmergencyContactSchema,
+} from '../core/health-profile/schemas/emergency-contact.schema';
+import {
+  PartnerVisitsController,
+  PatientVisitsController,
+} from './visits/partner-visits.controller';
+import { VisitVitals, VisitVitalsSchema } from './visits/visit-vitals.schema';
+import { PartnerConsentsService } from './hospital/partner-consents.service';
+import {
+  PartnerCaseFileController,
+  PatientConsentsController,
+} from './hospital/partner-case-file.controller';
+import { PatientMedicinesService } from './clinical/patient-medicines.service';
 import { TelemetryIngestGateway } from './hospital/telemetry-ingest.gateway';
 import { PartnerLiveGateway } from './live/partner-live.gateway';
+import {
+  SystemSettings,
+  SystemSettingsSchema,
+} from '../admin/settings/schemas/system-settings.schema';
 
 /**
  * Partner Portal API (Product Journey §2, wireframes P01–P06) plus the
@@ -267,17 +388,22 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
  * RBAC, Security & Logs, Notification Center, clinical notes & E-Rx,
  * patient timeline, referrals, lab pipeline, wards, claims and analytics.
  */
+import { OnlinePaymentsModule } from '../core/payments/online-payments.module';
+
 @Module({
   imports: [
     AuthModule,
     AuditLogModule,
     NotificationsModule,
     MyPlanModule,
+    OnlinePaymentsModule,
     AdminProvidersModule,
     SharingModule,
     AiInteractionLogModule,
     PartnerNotifyModule,
+    InsuranceModule,
     MongooseModule.forFeature([
+      ...BLOOD_BANK_MODELS,
       { name: User.name, schema: UserSchema },
       { name: Provider.name, schema: ProviderSchema },
       { name: AppointmentSlot.name, schema: AppointmentSlotSchema },
@@ -287,6 +413,7 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: ShareOrganisation.name, schema: ShareOrganisationSchema },
       { name: AccessLog.name, schema: AccessLogSchema },
       { name: PartnerPatientIntake.name, schema: PartnerPatientIntakeSchema },
+      { name: PartnerCounter.name, schema: PartnerCounterSchema },
       { name: MedicalRecord.name, schema: MedicalRecordSchema },
       { name: AuditLog.name, schema: AuditLogSchema },
       { name: PartnerMember.name, schema: PartnerMemberSchema },
@@ -304,6 +431,19 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: PartnerAdmission.name, schema: PartnerAdmissionSchema },
       { name: InsuranceClaim.name, schema: InsuranceClaimSchema },
       { name: PartnerBillPayment.name, schema: PartnerBillPaymentSchema },
+      { name: PartnerWalletCharge.name, schema: PartnerWalletChargeSchema },
+      { name: PartnerServicePrice.name, schema: PartnerServicePriceSchema },
+      { name: VaultNote.name, schema: VaultNoteSchema },
+      { name: OrderSet.name, schema: OrderSetSchema },
+      { name: CpdActivity.name, schema: CpdActivitySchema },
+      { name: CaseLogEntry.name, schema: CaseLogEntrySchema },
+      { name: CpdGoal.name, schema: CpdGoalSchema },
+      { name: LabB2BAccount.name, schema: LabB2BAccountSchema },
+      { name: ResultReview.name, schema: ResultReviewSchema },
+      { name: MedicalCertificate.name, schema: MedicalCertificateSchema },
+      { name: Teleconsult.name, schema: TeleconsultSchema },
+      { name: VaultFile.name, schema: VaultFileSchema },
+      { name: PartnerAdmissionCharge.name, schema: PartnerAdmissionChargeSchema },
       { name: StockItem.name, schema: StockItemSchema },
       { name: StockMove.name, schema: StockMoveSchema },
       { name: Dispense.name, schema: DispenseSchema },
@@ -325,13 +465,23 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
       { name: FhirConnection.name, schema: FhirConnectionSchema },
       { name: AnalyserMessage.name, schema: AnalyserMessageSchema },
       { name: TrendLink.name, schema: TrendLinkSchema },
+      { name: BillLink.name, schema: BillLinkSchema },
+      { name: FamilyAccess.name, schema: FamilyAccessSchema },
+      { name: ScanInvite.name, schema: ScanInviteSchema },
       { name: HealthProfile.name, schema: HealthProfileSchema },
       { name: Medication.name, schema: MedicationSchema },
       { name: PartnerMonitor.name, schema: PartnerMonitorSchema },
       { name: PartnerVital.name, schema: PartnerVitalSchema },
+      { name: PartnerCaseEntry.name, schema: PartnerCaseEntrySchema },
+      { name: VisitVitals.name, schema: VisitVitalsSchema },
+      { name: EmergencyContact.name, schema: EmergencyContactSchema },
+      { name: PartnerMedicineUse.name, schema: PartnerMedicineUseSchema },
+      { name: PartnerConsent.name, schema: PartnerConsentSchema },
+      { name: SystemSettings.name, schema: SystemSettingsSchema },
     ]),
   ],
   controllers: [
+    ...BLOOD_BANK_CONTROLLERS,
     PartnerAuthController,
     PartnerController,
     PartnerRecordViewController,
@@ -339,6 +489,11 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerSecurityController,
     PartnerNotifyController,
     PartnerLetterheadController,
+    PartnerRxPadController,
+    PartnerVaultController,
+    PartnerTeleconsultController,
+    PatientVideoCallController,
+    PublicTeleconsultController,
     PartnerClinicalController,
     PartnerReferralsController,
     PartnerPriorAuthController,
@@ -360,10 +515,36 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     LisIngestController,
     StowController,
     PublicTrendsController,
+    PartnerBillShareController,
+    PublicBillsController,
+    PartnerKeyFramesController,
+    PublicCertificatesController,
+    ScanInvitesController,
+    PublicScansController,
     PartnerDicomwebController,
     PartnerTelemetryController,
+    PartnerCaseFileController,
+    PatientConsentsController,
+    PartnerVisitsController,
+    PatientVisitsController,
+    PartnerDepartmentsController,
   ],
   providers: [
+    ...BLOOD_BANK_SERVICES,
+    PartnerCaseFileService,
+    PartnerVisitsService,
+    PartnerDepartmentsService,
+    PartnerErCardService,
+    PartnerPharmacySalesService,
+    PartnerClaimFilesService,
+    PartnerAfterRxService,
+    PartnerCertificatesService,
+    PartnerLabCounterService,
+    PartnerImagingReportService,
+    ScanInvitesService,
+    PartnerPrintsService,
+    PartnerConsentsService,
+    PatientMedicinesService,
     PartnerContextService,
     PartnerPermGuard,
     PartnerAuthService,
@@ -375,6 +556,17 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerSecurityService,
     PartnerDocumentsService,
     PartnerLetterheadService,
+    PartnerRxPadService,
+    PartnerDeskService,
+    PartnerChargesService,
+    PartnerVaultService,
+    PartnerOrderSetsService,
+    PartnerResultsReviewService,
+    PartnerCpdService,
+    PartnerLabOutsourceService,
+    PartnerLabB2BService,
+    PartnerTeleconsultService,
+    TeleconsultGateway,
     PartnerPatientsService,
     PartnerTimelineService,
     PartnerNotesService,
@@ -393,11 +585,14 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerFhirService,
     PartnerStowService,
     PartnerTrendLinksService,
+    PartnerBillShareService,
+    PartnerKeyFramesService,
     PartnerImagingSynthesisService,
     PartnerWardsService,
     PartnerClaimsService,
     PartnerAnalyticsService,
     PartnerBillPaymentsService,
+    PartnerWalletPayService,
     PartnerCapacityService,
     PartnerStockService,
     PartnerPharmacyService,
@@ -419,8 +614,10 @@ import { PartnerLiveGateway } from './live/partner-live.gateway';
     PartnerPreVisitService,
     RecordViewKeysService,
     PartnerDigestService,
+    PartnerOverviewService,
     TelemetryIngestGateway,
   ],
-  exports: [PartnerLiveGateway],
+  // For live support: who a member is, and sending a patient their bill.
+  exports: [PartnerLiveGateway, PartnerContextService, PartnerBillShareService],
 })
 export class PartnerModule {}

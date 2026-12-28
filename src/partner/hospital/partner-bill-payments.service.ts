@@ -1,5 +1,7 @@
+import { OnlinePaymentsService } from '../../core/payments/online-payments.service';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -26,6 +28,20 @@ import {
   DeskPaymentMethod,
   PartnerBillPayment,
 } from './schemas/bill-payment.schema';
+import {
+  PartnerCounter,
+  PartnerCounterDocument,
+} from '../clinical/schemas/partner-counter.schema';
+import { User, UserDocument } from '../../core/users/schemas/user.schema';
+import {
+  Appointment,
+  AppointmentDocument,
+} from '../../core/appointments/schemas/appointment.schema';
+import {
+  Transaction,
+  TransactionDocument,
+  TransactionStatus,
+} from '../../core/payments/schemas/transaction.schema';
 import { RecordBillPaymentDto, VoidBillPaymentDto } from './dto/hospital.dto';
 
 const money = (v: number) => Math.round(v * 100) / 100;
@@ -50,12 +66,35 @@ export class PartnerBillPaymentsService {
     private readonly admissionModel: Model<AdmissionDocument>,
     @InjectModel(InsuranceClaim.name)
     private readonly claimModel: Model<InsuranceClaimDocument>,
+    @InjectModel(PartnerCounter.name)
+    private readonly counterModel: Model<PartnerCounterDocument>,
+    @InjectModel(User.name)
+    private readonly userModel: Model<UserDocument>,
+    @InjectModel(Transaction.name)
+    private readonly txModel: Model<TransactionDocument>,
+    @InjectModel(Appointment.name)
+    private readonly appointmentModel: Model<AppointmentDocument>,
     private readonly patients: PartnerPatientsService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
+    private readonly online: OnlinePaymentsService,
   ) {}
 
-  async create(actor: PartnerActor, dto: RecordBillPaymentDto) {
+  /** `walletApproved`: the patient has just approved this charge with their code. */
+  async create(
+    actor: PartnerActor,
+    dto: RecordBillPaymentDto,
+    { walletApproved = false } = {},
+  ) {
+    const fromWallet = money(
+      dto.parts
+        .filter((p) => p.method === DeskPaymentMethod.AYUVA_CARE_PAY)
+        .reduce((s, p) => s + p.amount, 0),
+    );
+    if (fromWallet > 0 && !walletApproved)
+      throw new BadRequestException(
+        'AYUVA Care Pay can’t be recorded at the desk: the patient has to approve it first. Nothing was taken. Choose another way to pay',
+      );
     let patientId: Types.ObjectId | undefined;
     let patientName = dto.patientName?.trim();
     let admission: AdmissionDocument | null = null;
@@ -76,6 +115,9 @@ export class PartnerBillPaymentsService {
       throw new BadRequestException(
         'Link an admission or patient, or enter the patient’s name',
       );
+    const visit = dto.appointmentId
+      ? await this.unpaidVisit(actor, dto.appointmentId, patientId)
+      : null;
 
     const claims = await this.claimsFor(actor, dto, admission);
     const parts: BillPaymentPart[] = dto.parts.map((p) => {
@@ -89,8 +131,16 @@ export class PartnerBillPaymentsService {
       };
     });
     const receivedAt = new Date();
-    const payment = await this.paymentModel.create({
-      receiptNo: await this.newNumber(receivedAt),
+    const invoiceNo = await this.nextInvoiceNo(actor.provider._id);
+    const receiptNo = await this.newNumber(receivedAt);
+    if (fromWallet > 0) await this.takeFromWallet(patientId, fromWallet);
+    const saving = this.paymentModel.create({
+      receiptNo,
+      invoiceNo,
+      memberId:
+        dto.memberId && Types.ObjectId.isValid(dto.memberId)
+          ? new Types.ObjectId(dto.memberId)
+          : undefined,
       providerId: actor.provider._id,
       patientId,
       patientName,
@@ -98,15 +148,74 @@ export class PartnerBillPaymentsService {
       description: dto.description?.trim() || undefined,
       parts,
       total: money(parts.reduce((s, p) => s + p.amount, 0)),
+      ...(fromWallet > 0 && { walletHeld: fromWallet }),
       receivedAt,
       recordedByName: actor.member.fullName,
+    });
+    const payment = await saving.catch(async (err) => {
+      // No receipt, so the patient keeps their money.
+      if (fromWallet > 0) await this.addToWallet(patientId, fromWallet);
+      throw err;
     });
     await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
       total: payment.total,
       methods: parts.map((p) => p.method).join(' + '),
+      ...(visit ? { appointmentId: visit.id } : {}),
     });
+    if (visit) {
+      // Paid now, so the desk doesn't take the fee a second time.
+      await this.appointmentModel
+        .updateOne(
+          { _id: visit._id, paymentStatus: { $ne: 'paid' } },
+          { $set: { paymentStatus: 'paid', receiptNo: payment.receiptNo } },
+        )
+        .exec();
+      this.live.publish(actor.provider._id, 'appointments');
+    }
     this.live.publish(actor.provider._id, 'billing');
     return this.row(payment.toObject());
+  }
+
+  /** The whole amount or nothing, in one step, so a balance is never spent twice. */
+  private async takeFromWallet(
+    patientId: Types.ObjectId | undefined,
+    amount: number,
+  ) {
+    const taken = patientId
+      ? await this.userModel
+          .updateOne(
+            { _id: patientId, medicalWalletBalance: { $gte: amount } },
+            { $inc: { medicalWalletBalance: -amount } },
+          )
+          .exec()
+      : null;
+    if (!taken?.modifiedCount)
+      throw new ConflictException(
+        `The patient’s Medical Wallet doesn’t hold ₹${amount}. Nothing was taken`,
+      );
+  }
+
+  private addToWallet(patientId: Types.ObjectId | undefined, amount: number) {
+    return this.userModel
+      .updateOne({ _id: patientId }, { $inc: { medicalWalletBalance: amount } })
+      .exec();
+  }
+
+  /** A visit of this organisation, for this patient, that hasn't been paid yet. */
+  private async unpaidVisit(
+    actor: PartnerActor,
+    appointmentId: string,
+    patientId: Types.ObjectId | undefined,
+  ) {
+    const visit = await this.appointmentModel
+      .findOne({ _id: appointmentId, providerId: actor.provider._id })
+      .exec();
+    if (!visit) throw new NotFoundException('Visit not found');
+    if (!patientId || !visit.patientId.equals(patientId))
+      throw new BadRequestException('That visit is for another patient');
+    if (visit.paymentStatus === 'paid')
+      throw new BadRequestException('This visit is already paid');
+    return visit;
   }
 
   /** Voided receipts stay listed, struck through, but leave every total. */
@@ -120,6 +229,14 @@ export class PartnerBillPaymentsService {
     if (!payment) throw new NotFoundException('Receipt not found');
     if (payment.voidedAt)
       throw new BadRequestException('This receipt is already void');
+    if (payment.refunded)
+      throw new BadRequestException(
+        'Money was already refunded on this receipt. Refund the rest instead',
+      );
+    if (payment.walletHeld)
+      throw new BadRequestException(
+        'This was paid from the patient’s Medical Wallet. Refund it to the wallet instead, so they get the money back',
+      );
     payment.voidedAt = new Date();
     payment.voidedByName = actor.member.fullName;
     payment.voidReason = dto.reason.trim();
@@ -130,6 +247,169 @@ export class PartnerBillPaymentsService {
     });
     this.live.publish(actor.provider._id, 'billing');
     return this.row(payment.toObject());
+  }
+
+  /**
+   * Gives money back against a receipt, never more than was taken; and to the
+   * Medical Wallet, never more than came out of it for this receipt.
+   */
+  async refund(
+    actor: PartnerActor,
+    id: string,
+    r: {
+      amount: number;
+      method: DeskPaymentMethod;
+      reason: string;
+      destination?: 'wallet' | 'original';
+    },
+  ): Promise<string> {
+    const amount = money(r.amount);
+    const refundNo = `RFD-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const toWallet =
+      r.destination === 'wallet' ||
+      r.method === DeskPaymentMethod.AYUVA_CARE_PAY;
+    const destination = toWallet ? 'wallet' : 'original';
+    const payment = Types.ObjectId.isValid(id)
+      ? await this.paymentModel.findOneAndUpdate(
+          {
+            _id: id,
+            providerId: actor.provider._id,
+            voidedAt: null,
+            // Checked in the same write, so two refunds can't overshoot together.
+            ...(toWallet && { walletHeld: { $gte: amount - 0.001 } }),
+            $expr: {
+              $lte: [
+                { $add: [{ $ifNull: ['$refunded', 0] }, amount] },
+                { $add: ['$total', 0.001] },
+              ],
+            },
+          },
+          {
+            $inc: {
+              refunded: amount,
+              ...(toWallet && { walletHeld: -amount }),
+            },
+            $push: {
+              refunds: {
+                refundNo,
+                amount,
+                method: r.method,
+                reason: r.reason,
+                at: new Date(),
+                byName: actor.member.fullName,
+                destination,
+              },
+            },
+          },
+          { returnDocument: 'after' },
+        )
+      : null;
+    if (!payment)
+      throw new BadRequestException(
+        toWallet
+          ? 'Only money that came from the patient’s Medical Wallet can go back to it, and this receipt doesn’t have that much. Choose a counter refund, or void the receipt if it was never paid'
+          : 'That is more than is left on this receipt, or the receipt is void',
+      );
+    if (toWallet) await this.addToWallet(payment.patientId, amount);
+    await this.record(actor, AuditAction.PARTNER_PAYMENT_RECORD, payment, {
+      refund: refundNo,
+      amount,
+      reason: r.reason,
+      destination,
+    });
+    this.live.publish(actor.provider._id, 'billing');
+    return refundNo;
+  }
+
+  /** Refunds an online AYUVA payment (full or partial), reversing split & optionally crediting wallet. */
+  async refundOnline(
+    actor: PartnerActor,
+    id: string,
+    r: {
+      amount: number;
+      method: DeskPaymentMethod;
+      reason: string;
+      destination?: 'wallet' | 'original';
+    },
+  ): Promise<{ refundNo: string }> {
+    const amount = money(r.amount);
+    if (!Types.ObjectId.isValid(id))
+      throw new NotFoundException('Transaction not found');
+    const tx = await this.txModel
+      .findOne({ _id: id, providerId: actor.provider._id })
+      .exec();
+    if (!tx) throw new NotFoundException('Transaction not found');
+    if (
+      ![
+        TransactionStatus.SUCCESSFUL,
+        TransactionStatus.PARTIALLY_REFUNDED,
+      ].includes(tx.status)
+    ) {
+      throw new BadRequestException('Only successful payments can be refunded');
+    }
+    const already = tx.refundAmount ?? 0;
+    const remaining = money(tx.amount - already);
+    if (amount > remaining + 0.001) {
+      throw new BadRequestException(
+        `Only Rs. ${remaining} is left to refund on this payment`,
+      );
+    }
+    const newRefunded = money(already + amount);
+    const refundNo = `RFD-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const destination =
+      r.destination ??
+      (r.method === DeskPaymentMethod.AYUVA_CARE_PAY ? 'wallet' : 'original');
+
+    // To the wallet, the money stays with AYUVA; otherwise it goes back through Razorpay.
+    const sending =
+      destination === 'wallet' ? null : this.online.newRefund(tx, amount);
+
+    // Only while the total refunded is still what was read above, so a double click can't refund twice.
+    const saved = await this.txModel.updateOne(
+      { _id: tx._id, refundAmount: tx.refundAmount ?? null },
+      {
+        $set: {
+          refundAmount: newRefunded,
+          refundReason: r.reason,
+          refundedAt: new Date(),
+          status:
+            newRefunded >= tx.amount - 0.001
+              ? TransactionStatus.REFUNDED
+              : TransactionStatus.PARTIALLY_REFUNDED,
+          metadata: {
+            ...(tx.metadata ?? {}),
+            refundNo,
+            refundDestination: destination,
+            refundedBy: actor.member.fullName,
+          },
+        },
+        ...sending?.update,
+      },
+    );
+    if (!saved.modifiedCount)
+      throw new ConflictException(
+        'This payment was refunded a moment ago. Refresh the page before refunding again',
+      );
+
+    if (sending) await this.online.send(tx._id, sending.key);
+    if (destination === 'wallet') await this.addToWallet(tx.patientId, amount);
+    await this.audit.record({
+      actorId: actor.userId,
+      action: AuditAction.PARTNER_PAYMENT_RECORD,
+      targetType: 'Transaction',
+      targetId: tx.id,
+      metadata: {
+        providerId: actor.provider.id,
+        patientId: tx.patientId?.toString(),
+        refund: refundNo,
+        amount,
+        reason: r.reason,
+        destination,
+      },
+      ipAddress: actor.ip,
+    });
+    this.live.publish(actor.provider._id, 'billing');
+    return { refundNo };
   }
 
   /** Receipts in force received since `from`. */
@@ -162,6 +442,7 @@ export class PartnerBillPaymentsService {
       id: p._id.toString(),
       source: 'desk' as const,
       receiptNo: p.receiptNo,
+      invoiceNo: p.invoiceNo ?? null,
       patientName: p.patientName,
       description: p.description ?? null,
       amount: p.total,
@@ -175,6 +456,16 @@ export class PartnerBillPaymentsService {
       createdAt: (p.createdAt ?? p.receivedAt).toISOString(),
       recordedByName: p.recordedByName ?? null,
       voidReason: p.voidReason ?? null,
+      refunded: p.refunded ?? 0,
+      walletHeld: p.walletHeld ?? 0,
+      refunds: (p.refunds ?? []).map((r) => ({
+        refundNo: r.refundNo,
+        amount: r.amount,
+        method: r.method,
+        reason: r.reason,
+        at: r.at.toISOString(),
+        byName: r.byName ?? null,
+      })),
     };
   }
 
@@ -237,6 +528,17 @@ export class PartnerBillPaymentsService {
       claims.set(claimId, claim);
     }
     return claims;
+  }
+
+  private async nextInvoiceNo(providerId: Types.ObjectId) {
+    const c = await this.counterModel
+      .findOneAndUpdate(
+        { providerId, key: 'invoice' },
+        { $inc: { seq: 1 } },
+        { upsert: true, returnDocument: 'after' },
+      )
+      .exec();
+    return `INV-${String(c.seq).padStart(4, '0')}`;
   }
 
   private async newNumber(at: Date) {

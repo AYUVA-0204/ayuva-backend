@@ -25,7 +25,8 @@ export type Stage =
   | 'postponed';
 
 const NEXT: Record<Stage, Stage[]> = {
-  scheduled: ['pre_op', 'cancelled', 'postponed'],
+  // Wheels In works from either; both need the same checks.
+  scheduled: ['pre_op', 'in_theatre', 'cancelled', 'postponed'],
   pre_op: ['in_theatre', 'scheduled', 'cancelled', 'postponed'],
   in_theatre: ['recovery', 'completed'],
   recovery: ['completed'],
@@ -42,6 +43,9 @@ export interface CaseState {
   postOp?: { procedureDone?: string; disposition?: string } | null;
 }
 
+/** Is this a step a case can take at all, checks aside? */
+export const canMove = (from: Stage, to: Stage) => NEXT[from].includes(to);
+
 /** Local anaesthesia without sedation needs no anaesthetist work-up or recovery bay. */
 export const isLocalOnly = (anaesthesia: string) => anaesthesia === 'local';
 
@@ -50,7 +54,7 @@ export const isLocalOnly = (anaesthesia: string) => anaesthesia === 'local';
  * `to`, as readable items (empty = allowed). Throwing is left to the caller.
  */
 export function missingFor(from: Stage, to: Stage, c: CaseState): string[] {
-  if (!NEXT[from].includes(to))
+  if (!canMove(from, to))
     return [
       `A case can't go from ${from.replace('_', '-')} to ${to.replace('_', '-')}`,
     ];

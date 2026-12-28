@@ -26,7 +26,7 @@ export const ADMIN_MODULE_RESOURCES = {
   content: ['content'],
   payments: ['payments', 'invoices', 'finance'],
   subscriptions: ['payments', 'finance'],
-  growth: ['growth'],
+  ads: ['growth'],
   founder: ['founder'],
   'admin-users': ['admin_users'],
   roles: ['roles'],
@@ -53,4 +53,14 @@ export function canUseAdminModule(permissions: readonly string[], module: AdminM
 
 export function allowedAdminModules(permissions: readonly string[]): AdminModuleKey[] {
   return ALL_ADMIN_MODULES.filter((m) => canUseAdminModule(permissions, m));
+}
+
+/** One exact permission, e.g. "content:publish"; "*" and "content:*" include it. */
+export function hasAdminPermission(
+  permissions: readonly string[],
+  permission: string,
+): boolean {
+  return ['*', `${resourceOf(permission)}:*`, permission].some((p) =>
+    permissions.includes(p),
+  );
 }

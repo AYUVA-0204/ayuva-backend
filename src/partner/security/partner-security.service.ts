@@ -143,6 +143,22 @@ const ACTION_META: Partial<
     category: 'clinical',
     label: 'Analyser interface',
   },
+  [AuditAction.PARTNER_TELECONSULT]: {
+    category: 'clinical',
+    label: 'Video consultation',
+  },
+  [AuditAction.PARTNER_KEY_FRAME]: {
+    category: 'clinical',
+    label: 'Key frame from a scan',
+  },
+  [AuditAction.PARTNER_BILL_SHARED]: {
+    category: 'operations',
+    label: 'Shared a bill or receipt',
+  },
+  [AuditAction.PARTNER_VAULT_TRANSFER]: {
+    category: 'record_access',
+    label: "Doctor's Vault export / import",
+  },
   [AuditAction.PARTNER_ER_UPDATE]: {
     category: 'clinical',
     label: 'Updated emergency visit',
@@ -150,6 +166,10 @@ const ACTION_META: Partial<
   [AuditAction.PARTNER_OT_UPDATE]: {
     category: 'clinical',
     label: 'Updated OT case',
+  },
+  [AuditAction.PARTNER_OT_OVERRIDE]: {
+    category: 'clinical',
+    label: 'EMERGENCY OVERRIDE of Wheels In',
   },
   [AuditAction.PARTNER_LIS_UPDATE]: {
     category: 'lab',

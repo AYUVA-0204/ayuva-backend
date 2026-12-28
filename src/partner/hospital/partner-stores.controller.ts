@@ -1,3 +1,4 @@
+import { StockCheckDto } from '../clinical/dto/after-rx.dto';
 import {
   Body,
   Controller,
@@ -8,8 +9,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiHeader,
@@ -30,6 +33,8 @@ import { Perm } from '../rbac/partner-permissions';
 import { StoreKind } from './schemas/stock-item.schema';
 import { PartnerStockService } from './partner-stock.service';
 import { PartnerPharmacyService } from './partner-pharmacy.service';
+import { PartnerPharmacySalesService } from './partner-pharmacy-sales.service';
+import { sendPdf } from './send-pdf';
 import { PartnerAssetsService } from './partner-assets.service';
 import { PartnerAssetTrackingService } from './partner-asset-tracking.service';
 import {
@@ -44,12 +49,17 @@ import {
   UpdateAssetDto,
   DispenseDto,
   PharmacyQueueQueryDto,
+  ImportStockDto,
   ReceiveStockDto,
+  RecallBatchDto,
+  RegisterQueryDto,
+  ReturnDispenseDto,
   ReorderStockDto,
   StockItemsQueryDto,
   StockMovesQueryDto,
   StockSearchQueryDto,
   UpdateStockItemDto,
+  WalkInPharmacyDto,
 } from './dto/stores.dto';
 
 /** Hospital Pharmacy & Medication Management. */
@@ -62,7 +72,90 @@ export class PartnerPharmacyController {
   constructor(
     private readonly stock: PartnerStockService,
     private readonly pharmacy: PartnerPharmacyService,
+    private readonly sales: PartnerPharmacySalesService,
   ) {}
+
+  @Post('availability')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({ summary: 'Stock of the medicines being prescribed' })
+  availability(@PartnerCtx() a: PartnerActor, @Body() dto: StockCheckDto) {
+    return this.pharmacy.availability(a, dto.items);
+  }
+
+  @Post('import')
+  @RequirePerm(Perm.PHARMACY_STOCK)
+  @ApiOperation({ summary: 'Receive a wholesaler’s delivery as rows' })
+  importRows(@PartnerCtx() a: PartnerActor, @Body() dto: ImportStockDto) {
+    return this.sales.import(a, dto);
+  }
+
+  @Post('items/:id/recall')
+  @HttpCode(200)
+  @RequirePerm(Perm.PHARMACY_STOCK)
+  @ApiOperation({
+    summary: 'Recall a batch and tell every patient who was given it',
+  })
+  recall(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RecallBatchDto,
+  ) {
+    return this.sales.recall(a, id, dto);
+  }
+
+  @Post('dispenses/:id/return')
+  @HttpCode(200)
+  @RequirePerm(Perm.PHARMACY_DISPENSE)
+  @ApiOperation({ summary: 'Take unopened medicines back and refund them' })
+  giveBack(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ReturnDispenseDto,
+  ) {
+    return this.sales.giveBack(a, id, dto);
+  }
+
+  @Get('dispenses/:id/bill.pdf')
+  @RequirePerm(Perm.PHARMACY_DISPENSE)
+  async billPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.sales.billPdf(a, id));
+  }
+
+  @Post('walk-in')
+  @RequirePerm(Perm.PHARMACY_DISPENSE)
+  @ApiOperation({ summary: 'Dispense and bill walk-in / OTC medicines directly from stock' })
+  walkIn(@PartnerCtx() a: PartnerActor, @Body() dto: WalkInPharmacyDto) {
+    return this.sales.walkInBill(a, dto);
+  }
+
+  @Get('register')
+  @RequirePerm(Perm.PHARMACY_DISPENSE)
+  @ApiOperation({ summary: 'Controlled drugs register (Schedule H1 and X)' })
+  register(@PartnerCtx() a: PartnerActor, @Query() q: RegisterQueryDto) {
+    return this.sales.register(a, q);
+  }
+
+  @Get('register.pdf')
+  @RequirePerm(Perm.PHARMACY_DISPENSE)
+  async registerPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Query() q: RegisterQueryDto,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.sales.registerPdf(a, q));
+  }
+
+  @Get('ledger.pdf')
+  @RequirePerm(Perm.PHARMACY_STOCK)
+  @ApiOperation({ summary: 'Pharmacy Stock & Expiry Ledger PDF' })
+  async ledgerPdf(@PartnerCtx() a: PartnerActor, @Res() res: Response) {
+    sendPdf(res, await this.stock.stockLedgerPdf(a, StoreKind.PHARMACY));
+  }
 
   @Get('items')
   @RequirePerm(Perm.PHARMACY_STOCK)

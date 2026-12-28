@@ -447,34 +447,74 @@ function termsIn(text: string, values: ValueReading[]): PlainTerm[] {
   return found;
 }
 
-const NUM = '(\\d{1,5}(?:\\.\\d{1,3})?)';
-// "Haemoglobin  12.4  g/dL  12.0 - 15.0" and "TSH 3.1 H uIU/mL Ref. 0.4-4.5": name,
-// value (optional H/L flag), unit, then the low–high range later on the line.
-const VALUE_LINE = new RegExp(
-  `^\\s*([A-Za-z][A-Za-z0-9 ().,/'+-]{1,48}?)\\s*[:\\-]?\\s+${NUM}\\s*(?:[HL*]\\s+)?([A-Za-zµμ%][A-Za-z0-9µμ%/^.]{0,14})?\\s+.*?${NUM}\\s*(?:-|–|to)\\s*${NUM}\\b`,
-  'i',
+const NUM = '\\d{1,7}(?:\\.\\d{1,3})?';
+// "12.0 - 15.0", "4 – 11", "0.4 to 4.5"; never part of a date or a "1-0-1" dose.
+const RANGE = new RegExp(
+  `(?<![A-Za-z\\d.,/-])(${NUM})\\s*(?:-|–|to)\\s*(${NUM})(?!\\d|[.,/]\\d|\\s*[-–]\\s*\\d)`,
+  'gi',
 );
+// A number on its own, or with the lab's H, L or * flag: not the 3 in "C3" or "10^3/uL".
+const LONE_NUMBER = new RegExp(
+  `(?<![^\\s:])${NUM}(?=\\s|$|[HL*]+(?:\\s|$))`,
+  'g',
+);
+// What follows a result: "g/dL", "/cumm", "10^3/uL", "%", "fL". Not "hrs" or "AM".
+const UNIT =
+  /^\s*(?:(?:[HL]|\*+)\s+)?([\wµμ^.*]*\/[\wµμ^.*/]+|(?:%|(?:[mµμun]?g|gm)%?|mcg|pg|fl|mm|cm|mmhg|secs?|seconds|[mµμ]?iu|u|meq|[mµμnp]?mol)(?![\w%]))/i;
 const NOT_A_TEST =
-  /\b(date|age|dob|page|ph(one)?|mobile|time|years?|id|no\.?|bill|amount|rs\.?)\b/i;
+  /\b(date|age|dob|page|ph(one)?|mobile|time|years?|id|no\.?|bill|amount|rs\.?|room|ward|bed|collected|received|reported|take|tab(let)?s?|capsules?|syrup|inj(ection)?)\b/i;
+// "1 - 2 tablets", "2 - 3 weeks", "10 - 12 AM".
+const NOT_A_RANGE =
+  /^\s*(tab(let)?s?|capsules?|drops?|puffs?|times|days?|weeks?|months?|years?|yrs?|hours?|hrs?|[ap]m)\b/i;
+// "Deficient 0 - 20" is a band, not the range to be in.
+const BAND =
+  /deficien|insufficien|borderline|(?<!\bnon[-\s]?)diabet|\brisk\b|\bmoderate|\bsevere/i;
+
+/**
+ * The result on one line: "Haemoglobin 11.2 L g/dL 12.0 - 15.0". A line that
+ * could be read two ways gives nothing: a missing result is safer than a wrong one.
+ */
+function readingIn(text: string): ValueReading | null {
+  const line = text
+    .replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, (n) => n.replace(/,/g, '')) // 2,50,000
+    .replace(/(?<!\d)10\s?\^?\s?([369]|12)\s?(?=\/)/g, '10^$1'); // 10 3/uL
+  // Two ranges are for men and women, or bands: which one applies isn't known.
+  const [range, another] = [...line.matchAll(RANGE)];
+  if (!range || another || BAND.test(line)) return null;
+  if (NOT_A_RANGE.test(line.slice(range.index + range[0].length))) return null;
+
+  // The result has the unit after it; other numbers belong to the test's name ("CA 125", "2 hrs PP").
+  const before = line.slice(0, range.index);
+  const numbers = [...before.matchAll(LONE_NUMBER)].map((m) => ({
+    at: m.index,
+    value: Number(m[0]),
+    unit: UNIT.exec(before.slice(m.index + m[0].length))?.[1],
+  }));
+  const measured = numbers.filter((n) => n.unit);
+  const [result, unclear] = measured.length ? measured : numbers;
+  if (!result || unclear) return null;
+
+  const name = before
+    .slice(0, result.at)
+    .replace(/\s+/g, ' ')
+    .replace(/[\s:|–-]+$/, '')
+    .trim();
+  const { value } = result;
+  const [low, high] = [Number(range[1]), Number(range[2])];
+  if (name.length < 2 || name.length > 60 || !/[a-z]/i.test(name)) return null;
+  if (NOT_A_TEST.test(name) || !(low < high)) return null;
+  const position = value < low ? 'below' : value > high ? 'above' : 'within';
+  return { name, value, unit: result.unit ?? '', low, high, position };
+}
+
+const MAX_VALUES = 60;
 
 function valuesIn(text: string): ValueReading[] {
   const readings: ValueReading[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const m = VALUE_LINE.exec(line);
-    if (!m) continue;
-    const name = m[1].replace(/\s+/g, ' ').trim();
-    const [value, low, high] = [Number(m[2]), Number(m[4]), Number(m[5])];
-    if (NOT_A_TEST.test(name) || !(low < high)) continue;
-    const position = value < low ? 'below' : value > high ? 'above' : 'within';
-    readings.push({
-      name,
-      value,
-      unit: (m[3] ?? '').trim(),
-      low,
-      high,
-      position,
-    });
-    if (readings.length >= 60) break;
+    const reading = readingIn(line);
+    if (reading) readings.push(reading);
+    if (readings.length >= MAX_VALUES) break;
   }
   return readings;
 }

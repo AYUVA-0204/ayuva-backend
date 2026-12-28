@@ -93,6 +93,25 @@ export class AiInteractionLogService {
     });
   }
 
+  /** What this person last asked the assistant, if it was in the last few minutes. */
+  async lastQuestion(
+    userId: string,
+    withinMs = 30 * 60_000,
+  ): Promise<string | undefined> {
+    const row = await this.logModel
+      .findOne({
+        userId: new Types.ObjectId(userId),
+        service: AiService.ASSISTANT,
+        createdAt: { $gte: new Date(Date.now() - withinMs) },
+      })
+      .sort({ createdAt: -1 })
+      .select('input.message')
+      .lean()
+      .exec();
+    const message = row?.input?.['message'];
+    return typeof message === 'string' ? message : undefined;
+  }
+
   private async surface(key: string) {
     if (!this.surfaceModel) return null;
     if (!this.surfaces || Date.now() - this.surfaces.at > SURFACE_CACHE_MS) {

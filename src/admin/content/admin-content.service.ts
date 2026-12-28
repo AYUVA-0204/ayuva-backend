@@ -7,6 +7,13 @@ import { CreateContentDto } from './dto/create-content.dto';
 import { UpdateContentDto } from './dto/update-content.dto';
 import { AdminContentResponseDto } from './dto/admin-content-response.dto';
 
+const HOMEPAGE_BANNER = 'Live in Bengaluru • London • Dubai';
+/** Earlier defaults: a saved page that still has one was never given its own banner. */
+const OLD_BANNERS = [
+  'Live in Bangalore, Mumbai & Delhi NCR',
+  '⚡ Now Live in Bengaluru: 60-Minute Phlebotomist Home Blood Collection',
+];
+
 @Injectable()
 export class AdminContentService {
   constructor(
@@ -127,7 +134,7 @@ export class AdminContentService {
             primaryCtaLink: '/explore',
             secondaryCtaText: 'Partner With Us',
             secondaryCtaLink: '/partners',
-            announcementBanner: 'Live in Bangalore, Mumbai & Delhi NCR',
+            announcementBanner: HOMEPAGE_BANNER,
           },
           trustBadges: [
             { label: 'ABDM & HIPAA Compliant', icon: 'ShieldCheck' },
@@ -171,12 +178,17 @@ export class AdminContentService {
       });
     }
 
-    let parsed = {};
+    let parsed: { hero?: { announcementBanner?: string } } = {};
     try {
       parsed = JSON.parse(landingDoc.body || '{}');
     } catch {
       parsed = {};
     }
+    if (
+      parsed.hero &&
+      OLD_BANNERS.includes(parsed.hero.announcementBanner ?? '')
+    )
+      parsed.hero.announcementBanner = HOMEPAGE_BANNER;
 
     return {
       id: landingDoc._id.toString(),

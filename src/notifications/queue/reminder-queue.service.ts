@@ -19,6 +19,16 @@ import {
 } from './reminder-queue.constants';
 import { dateStart } from '../../partner/hospital/clock';
 
+/** Slot dates and times, and medication times, are wall-clock times in the
+ * providers' zone, whatever zone the server itself runs in (UTC on Render). */
+const reminderZone = (): string => process.env.SLOT_TIMEZONE ?? 'Asia/Kolkata';
+
+/** The instant of a slot given as "YYYY-MM-DD" and "HH:MM" in that zone. */
+function slotInstant(date: string, time: string): Date {
+  const [hour, minute] = time.split(':').map((n) => parseInt(n, 10));
+  return new Date(dateStart(date, reminderZone()).getTime() + (hour * 60 + minute) * 60_000);
+}
+
 const NINE_AM_MS = 9 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -97,7 +107,7 @@ export class ReminderQueueService {
       };
       await this.queue.upsertJobScheduler(
         schedulerId,
-        { pattern: `${minute} ${hour} * * *` },
+        { pattern: `${minute} ${hour} * * *`, tz: reminderZone() },
         {
           name: ReminderJobName.MEDICATION,
           data,
@@ -142,7 +152,7 @@ export class ReminderQueueService {
   ): Promise<void> {
     const leadMinutes =
       this.config.get<number>('reminders.appointmentLeadMinutes') ?? 60;
-    const slotAt = new Date(`${appointment.date}T${appointment.time}:00`);
+    const slotAt = slotInstant(appointment.date, appointment.time);
     const fireAt = new Date(slotAt.getTime() - leadMinutes * 60_000);
     const delay = fireAt.getTime() - Date.now();
 
@@ -229,7 +239,7 @@ export class ReminderQueueService {
   ): Promise<void> {
     const leadDays =
       this.config.get<number>('reminders.followUpLeadDays') ?? 3;
-    const slotAt = new Date(`${appointment.date}T${appointment.time}:00`);
+    const slotAt = slotInstant(appointment.date, appointment.time);
     const fireAt = new Date(slotAt.getTime() + leadDays * 24 * 60 * 60_000);
     const delay = fireAt.getTime() - Date.now();
 

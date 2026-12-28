@@ -24,6 +24,7 @@ import {
 } from './schemas/admission.schema';
 import {
   ClaimsQueryDto,
+  ClaimStageDto,
   ClaimStatusDto,
   CreateClaimDto,
   UpdateClaimDto,
@@ -210,6 +211,42 @@ export class PartnerClaimsService {
     return this.toResponse(claim);
   }
 
+  /** Cashless: asks the insurer for more during the stay, or sends the final bill. */
+  async nextStage(actor: PartnerActor, id: string, dto: ClaimStageDto) {
+    const claim = await this.load(actor, id);
+    if (
+      claim.claimType !== 'cashless' ||
+      ![ClaimStatus.APPROVED, ClaimStatus.PARTIALLY_APPROVED].includes(
+        claim.status,
+      )
+    )
+      throw new BadRequestException(
+        'Ask for more, or send the final bill, once the insurer has approved the last request',
+      );
+    if (claim.stage === 'final')
+      throw new BadRequestException('The final bill was already sent');
+    if (dto.stage === 'enhancement' && dto.amountClaimed <= claim.amountClaimed)
+      throw new BadRequestException(
+        `Enter the new total, above Rs. ${claim.amountClaimed}`,
+      );
+    claim.stage = dto.stage;
+    claim.amountClaimed = dto.amountClaimed;
+    claim.status = ClaimStatus.SUBMITTED;
+    claim.history.push({
+      at: new Date(),
+      status: dto.stage,
+      byName: actor.member.fullName,
+      note: [`Rs. ${dto.amountClaimed}`, dto.note].filter(Boolean).join(': '),
+    });
+    await claim.save();
+    await this.record(actor, claim, {
+      change: dto.stage,
+      amount: dto.amountClaimed,
+    });
+    this.live.publish(actor.provider._id, 'billing');
+    return this.toResponse(claim);
+  }
+
   async summary(providerId: Types.ObjectId) {
     const claims = await this.claimModel
       .find({ providerId })
@@ -291,13 +328,18 @@ export class PartnerClaimsService {
         claimType: string;
         payer: string;
         cleared: boolean;
+        // For the discharge co-pay sum only; callers that answer ward staff leave these out.
+        amountApproved: number | null;
+        amountSettled: number | null;
       }
     >();
     if (!admissionIds.length) return latest;
     const rows = await this.claimModel
       .find({ providerId, admissionId: { $in: admissionIds } })
       .sort({ createdAt: -1 })
-      .select('admissionId claimNo status claimType payer tpaName')
+      .select(
+        'admissionId claimNo status claimType payer tpaName amountApproved amountSettled',
+      )
       .lean()
       .exec();
     for (const c of rows) {
@@ -309,12 +351,14 @@ export class PartnerClaimsService {
         claimType: c.claimType,
         payer: c.tpaName || c.payer,
         cleared: DISCHARGE_CLEARED.includes(c.status),
+        amountApproved: c.amountApproved ?? null,
+        amountSettled: c.amountSettled ?? null,
       });
     }
     return latest;
   }
 
-  private async load(actor: PartnerActor, id: string) {
+  async load(actor: PartnerActor, id: string) {
     const c = Types.ObjectId.isValid(id)
       ? await this.claimModel.findOne({
           _id: id,
@@ -368,6 +412,7 @@ export class PartnerClaimsService {
       policyNumber: c.policyNumber ?? null,
       payerClaimRef: c.payerClaimRef ?? null,
       claimType: c.claimType,
+      stage: c.stage ?? 'preauth',
       department: c.department ?? null,
       amountClaimed: c.amountClaimed,
       amountApproved: c.amountApproved ?? null,

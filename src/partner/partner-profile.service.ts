@@ -34,6 +34,8 @@ import { PartnerContextService } from './partner-context.service';
 import { PartnerRecordsService } from './partner-records.service';
 import { UpdatePartnerProfileDto } from './dto/partner.dto';
 import { StaffRole, roleLabel } from './rbac/partner-permissions';
+import { departmentNames, specialtyNames } from '../core/providers/medical-names';
+import { departmentGroups } from './departments/partner-departments.service';
 import { registrationStateOf } from './staff/registration-status';
 
 /** Appointments in these states no longer hold their slot. */
@@ -50,6 +52,8 @@ const EDITABLE_FIELDS = [
   'languages',
   'experienceYears',
   'consultationFee',
+  'videoConsultEnabled',
+  'videoConsultFee',
   'bio',
   'phone',
   'profileImageUrl',
@@ -57,6 +61,7 @@ const EDITABLE_FIELDS = [
   'locations',
   'departments',
   'insurancePanel',
+  'inHouseDoctorsEnabled',
 ] as const;
 
 @Injectable()
@@ -82,6 +87,8 @@ export class PartnerProfileService {
     return {
       ...this.toProfile(ctx.provider),
       orgType: ctx.orgType,
+      // Offered in every department picker after the organisation's own.
+      standardDepartments: departmentGroups(ctx.orgType),
       membership: {
         id: m.id,
         role: m.role,
@@ -95,6 +102,8 @@ export class PartnerProfileService {
         // Prescription signing stays locked until this is 'verified'.
         registration: registrationStateOf(m, ctx.provider),
         phone: m.phone ?? null,
+        // What a consultation with this member costs; null means the organisation's fee.
+        consultationFee: m.consultationFee ?? null,
         dutySchedule: (m.dutySchedule ?? []).map((b) => ({
           day: b.day,
           start: b.start,
@@ -134,20 +143,10 @@ export class PartnerProfileService {
 
   async updateProfile(userId: string, dto: UpdatePartnerProfileDto) {
     const provider = await this.context.requireLive(userId);
-    for (const key of EDITABLE_FIELDS) {
-      if (dto[key] !== undefined) {
-        provider.set(
-          key,
-          key === 'departments'
-            ? [
-                ...new Set(
-                  (dto.departments ?? []).map((d) => d.trim()).filter(Boolean),
-                ),
-              ]
-            : dto[key],
-        );
-      }
-    }
+    for (const key of EDITABLE_FIELDS)
+      if (dto[key] !== undefined) provider.set(key, dto[key]);
+    if (dto.departments) provider.departments = departmentNames(dto.departments);
+    if (dto.specialty) provider.specialty = specialtyNames(dto.specialty);
     await provider.save();
     return this.getMe(userId);
   }
@@ -216,13 +215,15 @@ export class PartnerProfileService {
       dateBlockedReason: provider.blockedDates.find(
         (b) => b.date.toISOString().slice(0, 10) === dateIso,
       )?.reason,
-      slots: slots.map((s) => {
+      slots: slots
+        .filter((s) => s.status !== AppointmentSlotStatus.DESK || bookingBySlot.has(s.id))
+        .map((s) => {
         const booking = bookingBySlot.get(s.id);
         return {
           id: s.id,
           time: s.time,
           durationMin: s.durationMin,
-          status: s.status,
+          status: s.status === AppointmentSlotStatus.DESK ? AppointmentSlotStatus.BOOKED : s.status,
           blockedReason: s.blockedReason,
           appointmentStatus: booking?.status,
           assignedName: booking?.assignedName,
@@ -344,11 +345,15 @@ export class PartnerProfileService {
       experienceYears: p.experienceYears,
       insurancePanel: p.insurancePanel ?? [],
       consultationFee: p.consultationFee,
+      videoConsultEnabled: p.videoConsultEnabled ?? false,
+      videoConsultFee: p.videoConsultFee,
       bio: p.bio,
       profileImageUrl: p.profileImageUrl,
       requiresApproval: p.requiresApproval ?? false,
       locations: p.locations,
       departments: p.departments ?? [],
+      platformFeePercent: p.platformFeePercent ?? null,
+      inHouseDoctorsEnabled: p.inHouseDoctorsEnabled ?? false,
       rating: p.rating,
       schedule: p.schedule
         ? {

@@ -15,6 +15,7 @@ import { reminderQueueProvider } from './queue/reminder-queue.provider';
 import { ReminderQueueService } from './queue/reminder-queue.service';
 import { ReminderProcessor } from './queue/reminder.processor';
 import { fcmSenderProvider } from './fcm/fcm.provider';
+import { FCM_SENDER } from './fcm/fcm-sender.interface';
 import { SMS_SENDER, smsSenderProvider } from './sms/sms-sender';
 import { WHATSAPP_SENDER, whatsAppSenderProvider } from './sms/whatsapp-sender';
 import { User, UserSchema } from '../core/users/schemas/user.schema';
@@ -71,6 +72,7 @@ import { PublicReportLinksController } from './report-delivery/public-report-lin
   exports: [
     ReminderQueueService,
     AppNotificationsService,
+    FCM_SENDER,
     SMS_SENDER,
     WHATSAPP_SENDER,
     UserPushService,

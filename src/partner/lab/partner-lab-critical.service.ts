@@ -71,7 +71,8 @@ export class PartnerLabCriticalService {
   async alertPhysician(
     actor: PartnerActor,
     order: LabOrderDocument,
-    fresh: ResultRow[],
+    what: string,
+    title = 'CRITICAL lab value — act now',
   ): Promise<boolean> {
     if (!order.referringProviderId) return false;
     const memberIds: string[] = [];
@@ -86,18 +87,14 @@ export class PartnerLabCriticalService {
     const phone = actor.provider.phone ? ` Lab: ${actor.provider.phone}.` : '';
     await this.notifier.emit(order.referringProviderId, {
       trigger: PartnerTrigger.CRITICAL_LAB_RESULT,
-      title: 'CRITICAL lab value — act now',
-      message: `${actor.provider.name}, ${order.orderNo}: {patient} — ${describeCritical(fresh)}. Preliminary, before the pathologist's sign-off.${phone}`,
+      title,
+      message: `${actor.provider.name}, ${order.orderNo}: {patient} — ${what}. Preliminary, before sign-off.${phone}`,
       patientId: order.patientId.toString(),
       safeMessage:
-        'A patient you referred has a critical (panic) lab value — open the Ayuva Partner Portal now.',
+        'A patient you referred has a critical result — open the Ayuva Partner Portal now.',
       route: '/partner/patients',
       params: { patientId: order.patientId.toString() },
-      data: {
-        orderNo: order.orderNo,
-        stage: 'preliminary',
-        criticalValues: fresh.length,
-      },
+      data: { orderNo: order.orderNo, stage: 'preliminary' },
       memberIds,
     });
     return true;
@@ -128,16 +125,29 @@ export class PartnerLabCriticalService {
           orderId: o.id,
           orderNo: o.orderNo,
           patientName: o.patientName,
-          values: r.tests.flatMap((t) =>
-            t.values
-              .filter((v) => isCriticalFlag(v.flag))
-              .map((v) => ({
-                name: v.name,
-                value: v.value,
-                unit: v.unit ?? null,
-                flag: v.flag,
-              })),
-          ),
+          values: [
+            ...(r.imagingReport?.critical
+              ? [
+                  {
+                    name: 'Scan',
+                    value:
+                      r.imagingReport.impression || r.imagingReport.findings,
+                    unit: null,
+                    flag: 'abnormal',
+                  },
+                ]
+              : []),
+            ...r.tests.flatMap((t) =>
+              t.values
+                .filter((v) => isCriticalFlag(v.flag))
+                .map((v) => ({
+                  name: v.name,
+                  value: v.value,
+                  unit: v.unit ?? null,
+                  flag: v.flag,
+                })),
+            ),
+          ],
           since: r.criticalSince!.toISOString(),
           reportStatus: r.status,
           orderingDoctor: o.referringDoctorName ?? null,

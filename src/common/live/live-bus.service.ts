@@ -18,7 +18,9 @@ export type LiveTopic =
   | 'pharmacy'
   | 'assets'
   | 'lab'
-  | 'shares';
+  | 'blood'
+  | 'shares'
+  | 'support';
 
 export interface LiveEvent {
   providerId: string;
@@ -38,6 +40,12 @@ export interface ShareEnded {
   reason: 'expired' | 'revoked';
 }
 
+/** A support chat opened, gained a message, or changed hands. The desk re-reads it. */
+export interface SupportEvent {
+  ticketId: string;
+  change: 'new' | 'message' | 'state';
+}
+
 /** A slice of bedside telemetry. Carries numbers and waveform only, never a name. */
 export interface VitalsFrame {
   providerId: string;
@@ -46,6 +54,7 @@ export interface VitalsFrame {
   hr?: number;
   spo2?: number;
   rr?: number;
+  etco2?: number;
   /** ECG samples since the last frame, and their sample rate. */
   ecg?: number[];
   fs?: number;
@@ -146,6 +155,20 @@ export class LiveBus {
   ): () => void {
     this.emitter.on('patient', listener);
     return () => this.emitter.off('patient', listener);
+  }
+
+  /** Tells the Operations Desk's open screens about a support chat (see AdminLiveGateway). */
+  support(e: SupportEvent): void {
+    try {
+      this.emitter.emit('support', e);
+    } catch {
+      // As above.
+    }
+  }
+
+  onSupport(listener: (e: SupportEvent) => void): () => void {
+    this.emitter.on('support', listener);
+    return () => this.emitter.off('support', listener);
   }
 
   /** A booked slot was released by a cancellation; the waitlist offers it. */

@@ -17,6 +17,10 @@ import {
   ProviderStatus,
 } from '../../core/providers/schemas/provider.schema';
 import {
+  SupportTicket,
+  SupportTicketDocument,
+} from '../../support/schemas/support-ticket.schema';
+import {
   ESCALATE_AFTER_MS,
   UNADDRESSED_ISSUE_STATES,
   waitingMinutes,
@@ -25,7 +29,7 @@ import {
 const SWEEP_MS = 60_000;
 
 export interface EscalatedItem {
-  kind: 'issue' | 'verification';
+  kind: 'issue' | 'verification' | 'support';
   id: string;
   title: string;
   waitingMin: number;
@@ -33,9 +37,10 @@ export interface EscalatedItem {
 }
 
 /**
- * Every minute: stamps exceptions and verifications that have just passed 15
- * minutes unaddressed (escalatedAt, kept for the record) and hands the current
- * list to the admin live socket, which tells open Super-Admin screens.
+ * Every minute: finds exceptions, verifications and support chats that have
+ * passed 15 minutes unaddressed (exceptions keep an escalatedAt for the record)
+ * and hands the current list to the admin live socket, which tells open
+ * Super-Admin screens.
  */
 @Injectable()
 export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
@@ -50,6 +55,8 @@ export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
     private readonly issueModel: Model<AdminIssueDocument>,
     @InjectModel(Provider.name)
     private readonly providerModel: Model<ProviderDocument>,
+    @InjectModel(SupportTicket.name)
+    private readonly ticketModel: Model<SupportTicketDocument>,
   ) {}
 
   onModuleInit(): void {
@@ -71,7 +78,7 @@ export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
   /** The current escalated items (for a screen that just opened). */
   async current(now = new Date()): Promise<EscalatedItem[]> {
     const cutoff = new Date(now.getTime() - ESCALATE_AFTER_MS);
-    const [issues, providers] = await Promise.all([
+    const [issues, providers, chats] = await Promise.all([
       this.issueModel
         .find({
           status: { $in: UNADDRESSED_ISSUE_STATES as IssueStatus[] },
@@ -94,6 +101,13 @@ export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
         .limit(50)
         .lean()
         .exec(),
+      this.ticketModel
+        .find({ open: true, awaitingSince: { $lte: cutoff } })
+        .select('ticketNo urgent awaitingSince')
+        .sort({ awaitingSince: 1 })
+        .limit(50)
+        .lean()
+        .exec(),
     ]);
     return [
       ...issues.map((i) => ({
@@ -108,6 +122,14 @@ export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
         id: p._id.toString(),
         title: `Verify ${p.name}`,
         waitingMin: waitingMinutes((p as { createdAt?: Date }).createdAt, now),
+      })),
+      // Number only: who it is and what about are for the desk itself.
+      ...chats.map((c) => ({
+        kind: 'support' as const,
+        id: c._id.toString(),
+        title: `${c.ticketNo} has no answer yet`,
+        severity: c.urgent ? 'critical' : undefined,
+        waitingMin: waitingMinutes(c.awaitingSince, now),
       })),
     ];
   }
@@ -136,7 +158,7 @@ export class ExceptionWatchService implements OnModuleInit, OnModuleDestroy {
       const fresh = items.filter(
         (i) =>
           freshIds.has(i.id) ||
-          (i.kind === 'verification' &&
+          (i.kind !== 'issue' &&
             i.waitingMin === Math.floor(ESCALATE_AFTER_MS / 60_000)),
       );
       this.listeners.forEach((l) => l(items, fresh));

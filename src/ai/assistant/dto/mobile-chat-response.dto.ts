@@ -1,4 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  HANDOFF_REASONS,
+  SUPPORT_TOPICS,
+  type HandoffReason,
+  type SupportTopic,
+} from '../../../support/support-rules';
 
 export class ChatMessageDto {
   @ApiProperty({ example: 'msg_1a2b3c' })
@@ -34,6 +40,27 @@ export class ChatSuggestedActionDto {
   consequential: boolean;
 }
 
+/** Set when the question needs a person: the app then opens a live support chat. */
+export class ChatHandoffDto {
+  @ApiProperty({
+    description:
+      'The assistant’s last words, when the app opens the chat itself',
+  })
+  reply: string;
+
+  @ApiProperty({ enum: HANDOFF_REASONS })
+  reason: HandoffReason;
+
+  @ApiProperty({ enum: SUPPORT_TOPICS })
+  topic: SupportTopic;
+
+  @ApiProperty({ description: 'Someone may be in danger: show whom to call' })
+  danger: boolean;
+
+  @ApiProperty()
+  urgent: boolean;
+}
+
 /** POST /ai/chat — shape the mobile app expects back (services/api/chat.ts ChatReply). */
 export class MobileChatResponseDto {
   @ApiProperty({ type: ChatMessageDto })
@@ -41,4 +68,7 @@ export class MobileChatResponseDto {
 
   @ApiProperty({ type: [ChatSuggestedActionDto] })
   suggestedActions: ChatSuggestedActionDto[];
+
+  @ApiPropertyOptional({ type: ChatHandoffDto })
+  handoff?: ChatHandoffDto;
 }

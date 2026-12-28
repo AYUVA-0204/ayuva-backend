@@ -6,6 +6,8 @@ export enum AppointmentSlotStatus {
   OPEN = 'open',
   BOOKED = 'booked',
   BLOCKED = 'blocked',
+  /** Made by the front desk for one visit (a walk-in, or a second doctor at the same time). Never offered to patients. */
+  DESK = 'desk',
 }
 
 export type AppointmentSlotDocument = HydratedDocument<AppointmentSlot>;

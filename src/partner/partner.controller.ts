@@ -1,8 +1,11 @@
 import { parseCv } from './cv-parse';
 import { readDocumentText } from '../core/records/document-text';
 import { PartnerDigestService } from './clinical/partner-digest.service';
+import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
+import { PartnerResultsReviewService } from './clinical/partner-results-review.service';
 import { RecordViewKeysService } from './record-view-keys.service';
 import { PartnerPreVisitService } from './clinical/partner-pre-visit.service';
+import { PartnerOverviewService } from './partner-overview.service';
 import {
   Body,
   Controller,
@@ -64,6 +67,7 @@ import type { PartnerActor } from './rbac/partner-perm.guard';
 import { Perm } from './rbac/partner-permissions';
 import {
   AssignAppointmentDto,
+  DashboardOverviewQueryDto,
   PartnerAppointmentsQueryDto,
   PartnerBlockSlotDto,
   PartnerBookDto,
@@ -74,6 +78,7 @@ import {
   PartnerRescheduleDto,
   PartnerSlotsQueryDto,
   RejectAppointmentDto,
+  ShiftScheduleDto,
   UpdatePartnerProfileDto,
 } from './dto/partner.dto';
 
@@ -136,6 +141,9 @@ export class PartnerController {
     private readonly preVisitBundles: PartnerPreVisitService,
     private readonly viewKeys: RecordViewKeysService,
     private readonly digests: PartnerDigestService,
+    private readonly overview: PartnerOverviewService,
+    private readonly analytics: PartnerAnalyticsService,
+    private readonly resultsReview: PartnerResultsReviewService,
   ) {}
 
   // ── P01/P02 profile, verification status, availability ─────────────────────
@@ -287,6 +295,26 @@ export class PartnerController {
     return this.profile.setSlotBlocked(u.sub, id, false);
   }
 
+  // ── Lab results to review (doctor dashboard) ─────────────────────────────
+  @Get('dashboard/results-to-review')
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.RECORDS_VIEW)
+  @ApiOperation({
+    summary:
+      'Lab results verified in the last 14 days for tests I ordered, abnormal first, until I mark them reviewed',
+  })
+  resultsToReview(@PartnerCtx() actor: PartnerActor) {
+    return this.resultsReview.list(actor);
+  }
+
+  @Post('dashboard/results-to-review/:key/reviewed')
+  @HttpCode(200)
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.RECORDS_VIEW)
+  markResultReviewed(@PartnerCtx() actor: PartnerActor, @Param('key') key: string) {
+    return this.resultsReview.markReviewed(actor, key);
+  }
+
   // ── P03 dashboard ──────────────────────────────────────────────────────────
   @Get('dashboard')
   @UseGuards(PartnerPermGuard)
@@ -295,7 +323,10 @@ export class PartnerController {
     summary: "Today's appointments, pending items, recent shared reports (P03)",
   })
   async dashboard(@PartnerCtx() actor: PartnerActor) {
-    const data = await this.profile.dashboard(actor.userId);
+    const [data, myEarningsThisMonth] = await Promise.all([
+      this.profile.dashboard(actor.userId),
+      this.analytics.myEarningsThisMonth(actor),
+    ]);
     // Revenue is for roles that see billing; shares need patient access.
     return {
       ...data,
@@ -304,6 +335,7 @@ export class PartnerController {
         revenueThisMonth: actor.permissions.includes(Perm.BILLING_VIEW)
           ? data.kpis.revenueThisMonth
           : null,
+        myEarningsThisMonth,
       },
       todaysAppointments: actor.permissions.includes(Perm.APPOINTMENTS_VIEW)
         ? data.todaysAppointments
@@ -315,6 +347,20 @@ export class PartnerController {
         ? data.recentSharedReports
         : [],
     };
+  }
+
+  @Get('dashboard/overview')
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.DASHBOARD)
+  @ApiOperation({
+    summary:
+      "Dashboard chart: appointments, admissions and revenue per day, limited to what the member's role sees",
+  })
+  dashboardOverview(
+    @PartnerCtx() actor: PartnerActor,
+    @Query() q: DashboardOverviewQueryDto,
+  ) {
+    return this.overview.overview(actor, q.range ?? 'month');
   }
 
   // ── P04 shared records & access log ────────────────────────────────────────
@@ -486,12 +532,29 @@ export class PartnerController {
     return this.appointments.reschedule(u.sub, id, dto.newSlotId);
   }
 
+  @Post('appointments/shift-schedule')
+  @HttpCode(200)
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.APPOINTMENTS_MANAGE)
+  @ApiOperation({ summary: 'Shift a delayed doctor’s slots on a day by +15 or +30 mins' })
+  shiftSchedule(@CurrentUser() u: JwtPayload, @Body() dto: ShiftScheduleDto) {
+    return this.appointments.shiftSchedule(u.sub, dto);
+  }
+
   @Post('appointments/:id/complete')
   @HttpCode(200)
   @UseGuards(PartnerPermGuard)
   @RequirePerm(Perm.APPOINTMENTS_MANAGE)
   complete(@CurrentUser() u: JwtPayload, @Param('id') id: string) {
     return this.appointments.complete(u.sub, id);
+  }
+
+  @Post('appointments/:id/no-show')
+  @HttpCode(200)
+  @UseGuards(PartnerPermGuard)
+  @RequirePerm(Perm.APPOINTMENTS_MANAGE)
+  markNoShow(@CurrentUser() u: JwtPayload, @Param('id') id: string) {
+    return this.appointments.markNoShow(u.sub, id);
   }
 
   @Post('appointments/:id/follow-up')

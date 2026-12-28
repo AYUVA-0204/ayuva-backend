@@ -15,3 +15,6 @@ export const SignInLimit = () => limit(30);
 export const CodeLimit = () => limit(10);
 export const RefreshLimit = () => limit(240);
 export const PublicLinkLimit = () => limit(60);
+export const SupportLimit = () => limit(120);
+/** Screens every app opens. Many phones can share one mobile network's address. */
+export const AppContentLimit = () => limit(600);

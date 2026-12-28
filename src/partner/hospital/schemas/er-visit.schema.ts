@@ -17,6 +17,7 @@ export const ARRIVAL_MODES = [
 ] as const;
 export const ER_DISPOSITIONS = [
   'admitted',
+  'theatre',
   'discharged',
   'referred',
   'lama',
@@ -105,6 +106,10 @@ export class ErVisit {
   @Prop({ required: true }) arrivedAt: Date;
   @Prop({ type: String, enum: ARRIVAL_MODES, default: 'walk_in' })
   arrivalMode: string;
+
+  // Identified by their Emergency Card.
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
+  patientId?: Types.ObjectId;
 
   @Prop({ required: true, trim: true }) patientName: string;
   // Registered before anyone knew who they were ("Unknown male, ~40").

@@ -112,6 +112,9 @@ export enum AuditAction {
   // Billing-desk receipts (split payments).
   PARTNER_PAYMENT_RECORD = 'partner_payment_record',
   PARTNER_PAYMENT_VOID = 'partner_payment_void',
+  // Care Pay by QR: desk scans the patient's QR, emails them an OTP, then debits the wallet.
+  PARTNER_WALLET_CHARGE_REQUEST = 'partner_wallet_charge_request',
+  PARTNER_WALLET_CHARGE_CONFIRM = 'partner_wallet_charge_confirm',
   // Lab sample and result trail: vial barcode scans, result entry and changes,
   // and critical-value call-outs.
   PARTNER_LAB_SAMPLE_SCAN = 'partner_lab_sample_scan',
@@ -124,17 +127,37 @@ export enum AuditAction {
   PARTNER_ASSET_UPDATE = 'partner_asset_update',
   PARTNER_ER_UPDATE = 'partner_er_update',
   PARTNER_OT_UPDATE = 'partner_ot_update',
+  // A patient wheeled into theatre before the pre-op checklist was complete.
+  PARTNER_OT_OVERRIDE = 'partner_ot_override',
   PARTNER_LIS_UPDATE = 'partner_lis_update',
   PARTNER_ALLERGY_UPDATE = 'partner_allergy_update',
   PARTNER_CASE_MESSAGE = 'partner_case_message',
   PARTNER_COLD_CHAIN = 'partner_cold_chain',
   PARTNER_LAB_QC = 'partner_lab_qc',
   PARTNER_LAB_ANALYSER = 'partner_lab_analyser',
+  // A doctor exporting or importing their own vault (notes and files leave or arrive).
+  PARTNER_VAULT_TRANSFER = 'partner_vault_transfer',
+  // A bill or receipt sent to the patient's app or email, or a link made for it.
+  PARTNER_BILL_SHARED = 'partner_bill_shared',
+  // A scan picture saved to, or removed from, a note or a stay.
+  PARTNER_KEY_FRAME = 'partner_key_frame',
+  // A video consultation opened or ended (no audio or video is kept).
+  PARTNER_TELECONSULT = 'partner_teleconsult',
   FAMILY_PROFILE_UPDATE = 'family_profile_update',
   // An approved report going to the patient, and the patient opening its secure link.
   REPORT_DISPATCHED = 'report_dispatched',
   REPORT_LINK_OPENED = 'report_link_opened',
   PARTNER_IMAGING_MEASUREMENT = 'partner_imaging_measurement',
+  PARTNER_BLOOD_BANK = 'partner_blood_bank',
+  // A bag refused at cross-match or at the bedside because it was the wrong one.
+  PARTNER_BLOOD_MISMATCH = 'partner_blood_mismatch',
+  // Live support: a chat handed to AYUVA's team, who read and answered it, and
+  // what they sent from it (refunds are ADMIN_PAYMENT_REFUND).
+  SUPPORT_TICKET_OPENED = 'support_ticket_opened',
+  SUPPORT_TICKET_VIEW = 'support_ticket_view',
+  SUPPORT_TICKET_TAKEN = 'support_ticket_taken',
+  SUPPORT_TICKET_CLOSED = 'support_ticket_closed',
+  SUPPORT_RECEIPT_SENT = 'support_receipt_sent',
 }
 
 export type AuditLogDocument = HydratedDocument<AuditLog>;

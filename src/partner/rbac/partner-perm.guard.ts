@@ -17,9 +17,14 @@ import { clientIp } from '../../common/request-context/client-ip';
 import { Perm } from './partner-permissions';
 
 const PERMS_KEY = 'partner:perms';
+const ANY_PERM_KEY = 'partner:any-perm';
 
 /** Every listed permission is required. Without it the route only needs a live membership. */
 export const RequirePerm = (...perms: Perm[]) => SetMetadata(PERMS_KEY, perms);
+
+/** One of the listed permissions is enough. */
+export const RequireAnyPerm = (...perms: Perm[]) =>
+  SetMetadata(ANY_PERM_KEY, perms);
 
 /** The acting staff member — the context plus who and from where, for audit entries. */
 export interface PartnerActor extends PartnerContext {
@@ -50,13 +55,14 @@ export class PartnerPermGuard implements CanActivate {
     if (!userId) return false;
 
     const resolved = await this.context.requireLiveContext(userId);
-    const required =
-      this.reflector.getAllAndOverride<Perm[]>(PERMS_KEY, [
+    const listed = (key: string) =>
+      this.reflector.getAllAndOverride<Perm[]>(key, [
         ctx.getHandler(),
         ctx.getClass(),
       ]) ?? [];
-    const missing = required.filter((p) => !resolved.permissions.includes(p));
-    if (missing.length) {
+    const has = (p: Perm) => resolved.permissions.includes(p);
+    const anyOf = listed(ANY_PERM_KEY);
+    if (!listed(PERMS_KEY).every(has) || (anyOf.length && !anyOf.some(has))) {
       throw new ForbiddenException(
         `Your role (${resolved.role}) does not allow this action`,
       );

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { App } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
+import { serviceUse } from '../../common/observability/service-use';
 import { FcmPayload, FcmSender, PushTokenGoneError } from './fcm-sender.interface';
 
 const GONE_CODES = new Set([
@@ -48,9 +49,11 @@ export class FirebaseFcmSender implements FcmSender {
   ): Promise<void> {
     try {
       await getMessaging(this.app).send({ token, ...message });
+      serviceUse.ok('push');
     } catch (err) {
       if (GONE_CODES.has((err as { code?: string }).code ?? ''))
         throw new PushTokenGoneError();
+      serviceUse.failed('push', (err as Error).message);
       this.logger.error(
         `FCM send failed for token=${token.slice(0, 12)}…`,
         err as Error,

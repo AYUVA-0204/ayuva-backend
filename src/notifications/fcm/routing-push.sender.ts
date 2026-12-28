@@ -3,6 +3,8 @@ import { FcmPayload, FcmSender } from './fcm-sender.interface';
 
 /** Sends each token the way it can be delivered: Expo tokens to Expo, native tokens to Firebase. */
 export class RoutingPushSender implements FcmSender {
+  readonly live = true;
+
   constructor(
     private readonly native: FcmSender,
     private readonly expo: FcmSender,

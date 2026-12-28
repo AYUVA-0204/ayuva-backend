@@ -9,6 +9,7 @@ import {
   AiSurfaceConfig,
   AiSurfaceConfigSchema,
 } from '../../admin/ai-control/schemas/ai-surface-config.schema';
+import { User, UserSchema } from '../../core/users/schemas/user.schema';
 
 /**
  * POST /assistant/chat & POST /ai/chat — App help, navigation, and safety-gated
@@ -21,6 +22,7 @@ import {
     ClaudeModule,
     MongooseModule.forFeature([
       { name: AiSurfaceConfig.name, schema: AiSurfaceConfigSchema },
+      { name: User.name, schema: UserSchema },
     ]),
   ],
   controllers: [AssistantController, MobileAiController],

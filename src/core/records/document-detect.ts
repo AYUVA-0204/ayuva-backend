@@ -101,6 +101,20 @@ const TYPE_RULES: Record<MedicalRecordType, Rule[]> = {
       3,
     ],
   ],
+  // Lab reports print a "Bill No" too, so the number alone counts for less than the money.
+  [MedicalRecordType.BILL]: [
+    [
+      /tax invoice|cash memo|payment receipt|(pharmacy|hospital|final|interim|provisional) bill|bill of supply/g,
+      5,
+    ],
+    [/\b(bill|invoice|receipt)\s*(no|number|#)\b/g, 2],
+    [
+      /\b(grand|sub|net) ?total\b|\b(amount|net) (paid|payable|due|received)\b|balance due|total amount|received with thanks/g,
+      3,
+    ],
+    [/\b(gstin|hsn|cgst|sgst|igst|mrp)\b/g, 2],
+    [/₹|\brs\.?\s?\d/g, 1],
+  ],
 };
 
 // A folder is chosen only on clear evidence: one strong phrase or several weak ones.
@@ -135,6 +149,11 @@ function detectTypeFromText(text: string): MedicalRecordType | undefined {
 
 /** The file-name hints the vault has always used for its folder guess. */
 export const FILENAME_TYPE_PATTERNS: Array<[RegExp, MedicalRecordType]> = [
+  // First: a "pharmacy bill" is a bill, not a prescription.
+  [
+    /(^|[^a-z])(bills?|invoices?|receipts?|cash[-_ ]?memo)([^a-z]|$)/i,
+    MedicalRecordType.BILL,
+  ],
   [/discharge|summary/i, MedicalRecordType.DISCHARGE],
   [
     /\b(rx|prescription|medication|pharmacy)\b/i,
@@ -325,7 +344,7 @@ function cleanOrgLine(line: string): string | undefined {
   // Cut the address, phone and registration details that share the header line.
   const name = line
     .split(
-      /\s[|•·–—-]\s|,|\(|\b(ph|tel|phone|mob|cin|nabl|regd?|address|www)\b/i,
+      /\s[|•·–—-]\s|,|\(|\b(ph|tel|phone|mob|cin|nabl|regd?|address|www|gst(in)?|dl no)\b/i,
     )[0]
     .replace(/[^\p{L}\p{N}&.' ]+/gu, ' ')
     .replace(/\s+/g, ' ')

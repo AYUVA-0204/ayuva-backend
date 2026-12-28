@@ -1,3 +1,4 @@
+import { PartnerLisService } from '../hospital/partner-lis.service';
 import { RxRefillService } from './rx-refill.service';
 import {
   BadRequestException,
@@ -50,6 +51,9 @@ import type { WhatsAppSender } from '../../notifications/sms/whatsapp-sender';
 import { OrgType } from '../rbac/partner-permissions';
 import { LiveBus } from '../../common/live/live-bus.service';
 import { blocksSigning } from './rx-safety';
+import { padLine } from './partner-rx-pad.service';
+import { PartnerTeleconsultService } from '../teleconsult/partner-teleconsult.service';
+import { prohibitedForTeleconsult } from '../teleconsult/teleconsult-rules';
 import { resolveDiagnosisCodes } from './diagnosis-codes';
 import {
   registrationStateOf,
@@ -82,6 +86,8 @@ export class PartnerPrescriptionsService {
     private readonly live: LiveBus,
     // Optional for hand-built test modules.
     @Optional() private readonly refills?: RxRefillService,
+    @Optional() private readonly teleconsults?: PartnerTeleconsultService,
+    @Optional() private readonly lis?: PartnerLisService,
   ) {}
 
   async list(actor: PartnerActor, q: PrescriptionsQueryDto) {
@@ -209,6 +215,18 @@ export class PartnerPrescriptionsService {
       );
     }
     const regNo = registration.number;
+    // Telemedicine Practice Guidelines 2020: after a video consultation, no
+    // Schedule X or NDPS medicines (the patient has to be seen in person).
+    if (
+      this.teleconsults &&
+      (await this.teleconsults.recentFor(actor.provider._id, rx.patientId, actor.member._id))
+    ) {
+      const banned = prohibitedForTeleconsult(rx.items);
+      if (banned.length)
+        throw new BadRequestException(
+          `${banned.map((b) => b.medicine).join(', ')} can't be prescribed after a video consultation: Schedule X and NDPS medicines are on the Telemedicine Practice Guidelines' prohibited list. See the patient in person for these.`,
+        );
+    }
     // Allergy / interaction / duplicate checks: serious ones must be acknowledged.
     const review = await this.safety.review(
       actor,
@@ -245,9 +263,14 @@ export class PartnerPrescriptionsService {
     const toVault = targets.has('vault');
     rx.dispatchTo = [...targets];
     const signedAt = new Date();
-    rx.doctorName = actor.member.fullName;
+    // The prescriber's pad as it is now: later edits don't change this slip.
+    const pad = actor.member.rxPad;
+    rx.doctorName = pad?.printedName?.trim() || actor.member.fullName;
     rx.doctorTitle = actor.member.title;
     rx.doctorRegistrationNumber = regNo;
+    rx.doctorQualifications = pad?.qualifications?.trim() || undefined;
+    rx.doctorPadLine = padLine(pad) || undefined;
+    rx.signatureRef = pad?.signatureRef || undefined;
     rx.rxNumber = await this.newRxNumber(signedAt);
     rx.signedAt = signedAt;
     rx.attestedAt = signedAt;
@@ -257,10 +280,15 @@ export class PartnerPrescriptionsService {
     // A push when the course is 85 % done, prompting a follow-up booking.
     await this.refills?.plan(rx);
 
+    const linkedNote = rx.noteId
+      ? await this.noteModel.findById(rx.noteId).select('sketches').lean().exec()
+      : null;
     const pdf = this.documents.prescriptionPdf(
       rx,
       actor.provider,
-      await this.documents.brand(actor.provider),
+      await this.documents.brand(actor.provider, rx.signatureRef),
+      this.draftPad(actor, rx),
+      linkedNote?.sketches,
     );
     const fileName = `Prescription ${rx.rxNumber} - ${actor.provider.name}.pdf`;
     if (toVault) {
@@ -300,6 +328,7 @@ export class PartnerPrescriptionsService {
     rx.dispatchResult = {
       ...(targets.has('internal_pharmacy') && { pharmacy: 'queued' }),
       ...(await this.notifyPatient(rx, targets)),
+      ...(await this.askLab(actor, rx)),
     };
     await rx.save();
     // Lands in the pharmacy's "Pending dispensation" list on every open screen.
@@ -401,17 +430,55 @@ export class PartnerPrescriptionsService {
 
   async pdf(actor: PartnerActor, id: string) {
     const rx = await this.loadReadable(actor, id);
+    const linkedNote = rx.noteId
+      ? await this.noteModel.findById(rx.noteId).select('sketches').lean().exec()
+      : null;
     return {
       buffer: this.documents.prescriptionPdf(
         rx,
         actor.provider,
-        await this.documents.brand(actor.provider),
+        await this.documents.brand(actor.provider, rx.signatureRef),
+        this.draftPad(actor, rx),
+        linkedNote?.sketches,
       ),
       fileName: `Prescription ${rx.rxNumber ?? 'draft'}.pdf`,
     };
   }
 
+  /** The signature image a signed prescription was signed with. */
+  async signatureImage(actor: PartnerActor, id: string): Promise<Buffer> {
+    const rx = await this.loadReadable(actor, id);
+    if (rx.status === PrescriptionStatus.DRAFT || !rx.signatureRef)
+      throw new NotFoundException('This prescription has no signature image');
+    return this.documents.readFile(rx.signatureRef);
+  }
+
+  /**
+   * A draft has no snapshot yet, so its PDF shows the author's current pad
+   * (only the author can open a draft). Signed slips print their own copy.
+   */
+  private draftPad(actor: PartnerActor, rx: PrescriptionDocument) {
+    if (rx.status !== PrescriptionStatus.DRAFT) return undefined;
+    const pad = actor.member.rxPad;
+    return {
+      qualifications: pad?.qualifications?.trim() || undefined,
+      line: padLine(pad) || undefined,
+    };
+  }
+
   // ── helpers ───────────────────────────────────────────────────────────────
+
+  /** A hospital's own lab gets the investigations at once; the signed slip stands even if that fails. */
+  private async askLab(actor: PartnerActor, rx: PrescriptionDocument) {
+    if (!this.lis || actor.orgType !== OrgType.HOSPITAL) return {};
+    try {
+      const samples = await this.lis.requestFor(actor, rx);
+      return samples.length ? { lab: samples.join(', ') } : {};
+    } catch (err) {
+      this.logger.error(`Lab request for ${rx.rxNumber} failed`, err as Error);
+      return {};
+    }
+  }
 
   /**
    * SMS / WhatsApp notice to the patient. It carries no medical details —
@@ -579,6 +646,9 @@ export class PartnerPrescriptionsService {
       doctorName: r.doctorName,
       doctorTitle: r.doctorTitle ?? null,
       doctorRegistrationNumber: r.doctorRegistrationNumber ?? null,
+      doctorQualifications: r.doctorQualifications ?? null,
+      doctorPadLine: r.doctorPadLine ?? null,
+      hasSignatureImage: !!r.signatureRef,
       items: r.items.map((i) => ({
         medicine: i.medicine,
         form: i.form ?? '',
@@ -608,6 +678,7 @@ export class PartnerPrescriptionsService {
             pharmacy: r.dispatchResult.pharmacy ?? null,
             sms: r.dispatchResult.sms ?? null,
             whatsapp: r.dispatchResult.whatsapp ?? null,
+            lab: r.dispatchResult.lab ?? null,
           }
         : null,
       safetyReview: r.safetyReview

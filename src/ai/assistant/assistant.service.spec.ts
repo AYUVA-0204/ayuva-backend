@@ -2,7 +2,10 @@ import { AssistantService } from './assistant.service';
 import { AssistantResponseScope } from './dto/chat-response.dto';
 
 describe('AssistantService', () => {
-  const mockLogService = { record: jest.fn().mockResolvedValue(undefined) } as any;
+  const mockLogService = {
+    record: jest.fn().mockResolvedValue(undefined),
+    lastQuestion: jest.fn().mockResolvedValue(undefined),
+  } as any;
   const mockClaudeDisabled = {
     isEnabled: () => false,
     completeJson: jest.fn(),
@@ -49,6 +52,68 @@ describe('AssistantService', () => {
     expect(res.scope).toBe(AssistantResponseScope.CLINICAL_REDIRECT);
     expect(res.reply).toContain('qualified healthcare professional');
     expect(res.reply).not.toContain('Providers tab');
+  });
+
+  it('hands over to a person when asked, and for problems it cannot fix', async () => {
+    const svc = new AssistantService(mockLogService, mockClaudeDisabled);
+    const asked = await svc.chat('user_1', {
+      message: 'let me talk to an agent',
+    });
+    expect(asked.handoff).toMatchObject({ reason: 'asked', danger: false });
+    expect(asked.suggestedActions[0].route).toBe('/support');
+
+    const billing = await svc.chat('user_1', {
+      message: 'I was charged twice',
+    });
+    expect(billing.handoff).toMatchObject({ reason: 'billing' });
+
+    // "That didn't help" is judged by what they asked before it.
+    mockLogService.lastQuestion.mockResolvedValueOnce(
+      'where can I see my bills',
+    );
+    const again = await svc.chat('user_1', { message: 'that did not help' });
+    expect(again.handoff).toMatchObject({ reason: 'billing' });
+
+    const howTo = await svc.chat('user_1', {
+      message: 'How do I upload a report?',
+    });
+    expect(howTo.handoff).toBeUndefined();
+    expect(howTo.reply).toContain('Records tab');
+  });
+
+  it('puts an emergency before anything else, with a number for their country', async () => {
+    const users = {
+      findById: () => ({
+        select: () => ({
+          lean: () => ({ exec: async () => ({ country: 'IN' }) }),
+        }),
+      }),
+    } as any;
+    const svc = new AssistantService(
+      mockLogService,
+      mockClaudeDisabled,
+      undefined,
+      users,
+    );
+    const res = await svc.chat('user_1', {
+      message: "help, my father can't breathe",
+    });
+    expect(res.reply).toMatch(/^If someone is in danger, please call 112/);
+    expect(res.reply).not.toContain('Explore');
+    expect(res.suggestedActions.map((a) => a.route)).toEqual(['/sos']);
+
+    // A question about the app still gets its answer, after the number.
+    const past = await svc.chat('user_1', {
+      message:
+        'My father had a heart attack last year, how do I upload his reports?',
+    });
+    expect(past.reply).toMatch(/^If someone is in danger/);
+    expect(past.reply).toContain('Records');
+
+    const calm = await svc.chat('user_1', {
+      message: 'how does the emergency id card work',
+    });
+    expect(calm.reply).not.toContain('danger');
   });
 
   it('returns live tone profile and previews tone for Admin Tone Check', async () => {

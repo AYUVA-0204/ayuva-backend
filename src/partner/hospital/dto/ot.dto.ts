@@ -8,6 +8,7 @@ import {
   IsInt,
   IsISO8601,
   IsMongoId,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -17,6 +18,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import {
   ANAESTHESIA_TYPES,
   OT_PRIORITIES,
@@ -33,7 +35,14 @@ export const OT_ROOM_TYPES = [
   'neuro',
   'obstetric',
   'ophthalmic',
+  'ent',
+  'urology',
+  'cath_lab_endoscopy',
+  'oncology',
+  'plastic_reconstructive',
+  'emergency_septic',
   'minor',
+  'other',
 ] as const;
 
 export class CreateOtRoomDto {
@@ -87,6 +96,10 @@ export class BookOtCaseDto {
   @IsOptional()
   @IsMongoId()
   admissionId?: string;
+  @ApiPropertyOptional({ description: 'Linked patient user ID' })
+  @IsOptional()
+  @IsMongoId()
+  patientId?: string;
 
   @ApiProperty({ example: 'Total knee replacement' })
   @Transform(trim)
@@ -102,12 +115,7 @@ export class BookOtCaseDto {
   @IsOptional()
   @IsIn(OT_PRIORITIES)
   priority?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
 
   @ApiProperty() @IsMongoId() surgeonMemberId: string;
   @ApiPropertyOptional()
@@ -162,6 +170,20 @@ export class OtStageDto {
   @IsString()
   @MaxLength(300)
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Emergency override: the clinical reason for Wheels In while the pre-op checklist still needs something. Kept in the case history and the audit trail',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MinLength(10, {
+    message:
+      'Write the clinical reason for the emergency override (at least 10 characters)',
+  })
+  @MaxLength(300)
+  overrideReason?: string;
 }
 
 export class OtPreOpTicksDto {
@@ -171,6 +193,7 @@ export class OtPreOpTicksDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() anaesthesiaCheck?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() bloodArranged?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() investigations?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() allergiesReviewed?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() implantsReady?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() antibiotic?: boolean;
 }
@@ -265,6 +288,57 @@ export class OtPostOpDto {
   instructions?: string;
 }
 
+export class OtIntraOpDto {
+  @ApiPropertyOptional({ description: 'Increment/decrement estimated blood loss (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  eblDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set estimated blood loss (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(30000)
+  eblMl?: number;
+  @ApiPropertyOptional({ description: 'Increment/decrement IV fluids given (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  ivFluidDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set IV fluids given (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50000)
+  ivFluidMl?: number;
+  @ApiPropertyOptional({ description: 'Increment/decrement urine output (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(-5000)
+  @Max(5000)
+  urineDeltaMl?: number;
+  @ApiPropertyOptional({ description: 'Set urine output (mL)' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(20000)
+  urineOutputMl?: number;
+  @ApiPropertyOptional({
+    description: 'Scrub nurse surgical count (swabs / needles / instruments) verification',
+  })
+  @IsOptional()
+  @IsBoolean()
+  surgicalCountVerified?: boolean;
+  @ApiPropertyOptional({ description: 'Optional note e.g. 2 Units PRBC ready (Fridge 2)' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  bloodUnitsNote?: string;
+}
+
 export class OtCasesQueryDto {
   @ApiProperty() @IsISO8601() from: string;
   @ApiProperty() @IsISO8601() to: string;
@@ -274,4 +348,57 @@ export class OtAvailabilityQueryDto {
   @ApiProperty({ example: '2026-11-05' })
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   date: string;
+}
+
+export class OtLogConsumableDto {
+  @ApiProperty() @IsMongoId() itemId: string;
+  @ApiProperty() @IsInt() @Min(1) @Max(10_000) quantity: number;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() batchId?: string;
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsString({ each: true })
+  serials?: string[];
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(10_000_000)
+  unitPrice?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export const OT_SHIFT_PRESETS = ['morning', 'afternoon', 'on_call'] as const;
+
+export class OtShiftBlockDto {
+  @ApiProperty({ example: '07:00' })
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  start: string;
+  @ApiProperty({ example: '14:00' })
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  end: string;
+}
+
+export class OtDoctorShiftDto {
+  @ApiProperty({ example: '2026-11-05' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date: string;
+  @ApiPropertyOptional({ type: [String], enum: OT_SHIFT_PRESETS })
+  @IsOptional()
+  @IsArray()
+  @IsIn(OT_SHIFT_PRESETS, { each: true })
+  shifts?: (typeof OT_SHIFT_PRESETS)[number][];
+  @ApiPropertyOptional({ type: [OtShiftBlockDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(3)
+  @ValidateNested({ each: true })
+  @Type(() => OtShiftBlockDto)
+  blocks?: OtShiftBlockDto[];
 }

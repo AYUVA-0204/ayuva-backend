@@ -9,6 +9,12 @@ function buildService() {
   const medicationModel = { distinct: jest.fn() };
   const medicalRecordModel = { distinct: jest.fn() };
   const providerModel = { distinct: jest.fn() };
+  const auditLogModel = { countDocuments: jest.fn(), find: jest.fn() };
+  const healthCheckService = { network: jest.fn(), runAll: jest.fn() };
+  const operationsService = { findAll: jest.fn().mockResolvedValue([]) };
+  const auditLogService = { record: jest.fn() };
+  const labOrderModel = { countDocuments: jest.fn() };
+  const paymentsService = { getFinanceOverview: jest.fn() };
 
   const service = new AdminAnalyticsService(
     userModel as any,
@@ -19,6 +25,12 @@ function buildService() {
     medicationModel as any,
     medicalRecordModel as any,
     providerModel as any,
+    auditLogModel as any,
+    healthCheckService as any,
+    operationsService as any,
+    auditLogService as any,
+    labOrderModel as any,
+    paymentsService as any,
   );
   return {
     service,
@@ -30,6 +42,10 @@ function buildService() {
     medicationModel,
     medicalRecordModel,
     providerModel,
+    auditLogModel,
+    healthCheckService,
+    labOrderModel,
+    paymentsService,
   };
 }
 
@@ -141,6 +157,52 @@ describe('AdminAnalyticsService', () => {
     });
   });
 
+  describe('the Command Center strip', () => {
+    it('counts hospitals and labs as the matrix does, and splits money as Finance does', async () => {
+      const s = buildService();
+      s.healthCheckService.network.mockResolvedValue({
+        hospitals: { listed: 15, live: 14 },
+        labs: { listed: 12, live: 10 },
+      });
+      s.healthCheckService.runAll.mockResolvedValue([]);
+      s.userModel.countDocuments.mockResolvedValue(3);
+      s.appointmentModel.countDocuments.mockImplementation(
+        async (f: any = {}) => (f.status?.$in ? 6 : f.providerId ? 4 : 8),
+      );
+      s.aiInteractionLogModel.countDocuments.mockResolvedValue(0);
+      s.labOrderModel.countDocuments.mockResolvedValue(5);
+      s.providerModel.distinct.mockResolvedValue(['lab']);
+      (s.providerModel as any).countDocuments = jest.fn().mockResolvedValue(20);
+      const none = {
+        sort: () => none,
+        limit: () => none,
+        populate: () => none,
+        exec: async () => [],
+      };
+      s.auditLogModel.find.mockReturnValue(none);
+      s.paymentsService.getFinanceOverview.mockResolvedValue({
+        totalGrossVolume: 10000,
+        platformRevenue: 1500,
+        netPlatformMarginPercent: 15,
+        defaultPlatformFeePercent: 12,
+        refundsTotalAmount: 0,
+        paymentsCount: 7,
+      });
+
+      const { operationalKpis: k } = await s.service.getCommandCenterData();
+
+      expect([k.activeHospitals, k.activeLabs]).toEqual([14, 10]);
+      expect(k.labBookings).toEqual({ total: 9, today: 9 });
+      expect(k.bookingConfirmationRate).toBe(75);
+      expect(k.financeThisMonth).toMatchObject({
+        gross: 10000,
+        commission: 1500,
+        commissionPercent: 15,
+        payments: 7,
+      });
+    });
+  });
+
   describe('getAiInteractionsOverTime (FR-11.2)', () => {
     it('returns 8 periods, defaulting missing periods to a zero count', async () => {
       const { service, aiInteractionLogModel } = buildService();
@@ -159,6 +221,42 @@ describe('AdminAnalyticsService', () => {
       const result = await service.getAiInteractionsOverTime();
 
       expect(result).toHaveLength(8);
+    });
+
+    it('puts each interaction in the bar of its India-time week, the current week last', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-16T06:00:00.000Z')); // Wed 16 Dec, IST
+      try {
+        const { service, aiInteractionLogModel } = buildService();
+        aiInteractionLogModel.aggregate.mockResolvedValue([
+          { _id: '2026-12-14', count: 5 },
+          { _id: '2026-12-07', count: 2 },
+        ]);
+
+        const result = await service.getAiInteractionsOverTime('weekly');
+
+        expect(result.map((p) => p.count).slice(-2)).toEqual([2, 5]);
+        // Monday 14 Dec, midnight in India.
+        expect(result[7].periodStart).toBe('2026-12-13T18:30:00.000Z');
+        const [pipeline] = aiInteractionLogModel.aggregate.mock.calls[0];
+        expect(pipeline[0].$match.createdAt.$gte.toISOString()).toBe('2026-10-25T18:30:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('lists the last 8 India-time days for the daily view, today last', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-13T20:30:00.000Z')); // Mon 14 Dec, 02:00 IST
+      try {
+        const { service, aiInteractionLogModel } = buildService();
+        aiInteractionLogModel.aggregate.mockResolvedValue([{ _id: '2026-12-14', count: 3 }]);
+
+        const result = await service.getAiInteractionsOverTime('daily');
+
+        expect(result[7]).toEqual({ periodStart: '2026-12-13T18:30:00.000Z', count: 3 });
+        expect(result[0].periodStart).toBe('2026-12-06T18:30:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

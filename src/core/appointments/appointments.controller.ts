@@ -42,7 +42,12 @@ export class AppointmentsController {
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateAppointmentDto,
   ): Promise<AppointmentResponseDto> {
-    return this.appointmentsService.create(user.sub, dto);
+    // A guardian books for the family member on screen, but the phone is theirs.
+    return this.appointmentsService.create(
+      user.sub,
+      dto,
+      user.guardian ?? user.sub,
+    );
   }
 
   @Get()

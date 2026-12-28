@@ -139,21 +139,23 @@ Response (`ReportInterpretationResponseDto`, 201):
   "recordId": "64f0c8e2b1a2c3d4e5f6a7b8",
   "summaryText": "This blood panel checks how key body systems are functioning...",
   "highlightedValues": [
-    { "label": "Hemoglobin", "value": "11.2 g/dL", "status": "low" }
+    { "label": "Hemoglobin", "value": "11.2 g/dL", "referenceRange": "12 – 15 g/dL", "status": "low" }
   ],
   "glossaryTerms": [
     { "term": "Hemoglobin", "definition": "The protein in red blood cells that carries oxygen around your body." }
   ],
   "suggestedQuestions": ["What does this flagged value mean for my day-to-day health?"],
   "aiStatus": "interpreted",
-  "source": "mock",
+  "source": "rules",
   "disclaimer": "..."
 }
 ```
 
-Enums: `highlightedValues[].status`: `normal` | `high` | `low` — **rules-based against reference ranges, never LLM judgement of what a value "means" clinically** ([TRD.md §6](../../docs/TRD.md#6-ai-layer-specification)). `aiStatus`: `queued` | `processing` | `interpreted`.
+Enums: `highlightedValues[].status`: `normal` | `high` | `low` — **rules-based against reference ranges, never LLM judgement of what a value "means" clinically** ([TRD.md §6](../../docs/TRD.md#6-ai-layer-specification)). `aiStatus`: `queued` | `processing` | `interpreted` | `unavailable`.
 
-The endpoint is **idempotent per record**: if an interpretation already exists and `aiStatus === "interpreted"`, return the existing one rather than regenerating (still log the call). `GET /api/v1/report-interpreter/:recordId` retrieves an existing interpretation without regenerating.
+The endpoint is **idempotent per record**: if an interpretation already exists, came from the document (`source` is `rules` or `real`) and `aiStatus === "interpreted"`, return the existing one rather than regenerating (still log the call). `GET /api/v1/report-interpreter/:recordId` retrieves an existing interpretation without regenerating.
+
+**Today's implementation is rule-based, not a mock** (`source: "rules"`): `explain-document.ts` works only from the text of the patient's own file (`core/records/plain-language.ts`), so every value and `referenceRange` is printed on that document. A photo or a scanned copy has no text to read: the response is `aiStatus: "unavailable"` with a sentence saying so and no values. Interpretations stored before this carry no `source`; their values were samples, so they are never shown or released, and the document is read again when the patient opens it.
 
 **Must not** recommend treatment or medication changes, and must not diagnose from the report — glossary/summarization/plain-English conversion only, with abnormalities *highlighted*, not *explained clinically*.
 

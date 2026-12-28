@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { HighlightedValueStatus, ReportAiStatus } from '../schemas/report-interpretation.schema';
 import { AiSource } from '../../common/ai-source.enum';
 
@@ -8,6 +8,12 @@ export class HighlightedValueResponseDto {
 
   @ApiProperty({ example: '11.2 g/dL' })
   value: string;
+
+  @ApiPropertyOptional({
+    example: '12 – 15 g/dL',
+    description: 'The range printed beside this value on the same document',
+  })
+  referenceRange?: string;
 
   @ApiProperty({ enum: HighlightedValueStatus })
   status: HighlightedValueStatus;
@@ -51,7 +57,12 @@ export class ReportInterpretationResponseDto {
   @ApiProperty({ enum: ReportAiStatus })
   aiStatus: ReportAiStatus;
 
-  @ApiProperty({ enum: AiSource, example: AiSource.MOCK })
+  @ApiProperty({
+    enum: AiSource,
+    example: AiSource.RULES,
+    description:
+      'rules: worked out from the text of the patient’s own document',
+  })
   source: AiSource;
 
   @ApiProperty({

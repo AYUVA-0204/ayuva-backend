@@ -50,8 +50,9 @@ export class PartnerLetterheadController {
     private readonly audit: AuditLogService,
   ) {}
 
+  // Any member may read it: every printed page carries it (bills, slips, case
+  // files), whoever prints. Changing it stays with ORG_SETTINGS.
   @Get()
-  @RequirePerm(Perm.ORG_SETTINGS)
   get(@PartnerCtx() a: PartnerActor) {
     return this.letterhead.get(a);
   }
@@ -98,7 +99,6 @@ export class PartnerLetterheadController {
   }
 
   @Get('logo')
-  @RequirePerm(Perm.ORG_SETTINGS)
   async logo(@PartnerCtx() a: PartnerActor, @Res() res: Response) {
     const buffer = await this.letterhead.logo(a);
     res.setHeader('Content-Type', 'image/jpeg');

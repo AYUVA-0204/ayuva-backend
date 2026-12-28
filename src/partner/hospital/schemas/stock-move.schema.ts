@@ -57,6 +57,9 @@ export class StockMove {
   // Implant traceability: which serials went to which patient.
   @Prop({ type: [String], default: undefined }) serials?: string[];
   @Prop() patientName?: string;
+  // Used for an inpatient: shown on their case file.
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerAdmission' })
+  admissionId?: Types.ObjectId;
 
   @Prop({ trim: true }) note?: string;
 

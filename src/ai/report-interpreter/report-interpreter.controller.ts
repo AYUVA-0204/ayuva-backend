@@ -14,8 +14,8 @@ import { ReportInterpreterService } from './report-interpreter.service';
 import { AnalyseReportDto } from './dto/analyse-report.dto';
 import { ReportInterpretationResponseDto } from './dto/report-interpretation-response.dto';
 
-// MOCK implementation (TRD §6, docs/AI_INTEGRATION_CONTRACT.md) — the real
-// document-understanding model is owned by a separate team.
+// Rule-based (TRD §6, docs/AI_INTEGRATION_CONTRACT.md): it reads the text of the
+// patient's own document. The document-understanding model is owned by a separate team.
 @ApiTags('AI - Report Interpreter')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, ConsentGuard)

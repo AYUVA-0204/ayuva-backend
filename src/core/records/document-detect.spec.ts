@@ -100,6 +100,50 @@ describe('detectDocument', () => {
     ).toBeUndefined();
   });
 
+  it('files a pharmacy bill as a bill, though it lists medicines like a prescription', () => {
+    const text = [
+      'AYUVA CITY HOSPITAL PHARMACY   GSTIN 29ABCDE1234F1Z5',
+      'TAX INVOICE   Invoice No: DSP-261225-0042   Date: 03/11/2026',
+      'Tab Dolo 650   HSN 3004   Batch D112   Qty 10   MRP 30.00',
+      'Cap Omez 20 mg   HSN 3004   Batch O77   Qty 15   MRP 82.50',
+      'Sub Total 1,537.50   CGST 38.44   SGST 38.44   Grand Total Rs. 1,614.38',
+    ].join('\n');
+    const { type, providerName } = detectDocument({
+      text,
+      fileName: 'doc.pdf',
+      now,
+    });
+    expect(type).toEqual({ value: MedicalRecordType.BILL, from: 'text' });
+    expect(providerName?.value).toBe('Ayuva City Hospital Pharmacy');
+  });
+
+  it('files a hospital receipt as a bill, and keeps a lab report that prints a bill number', () => {
+    const type = (text: string) =>
+      detectDocument({ text, fileName: 'doc.pdf', now }).type?.value;
+    expect(
+      type(
+        'Sunrise Hospital\nFinal Bill\nReceipt No 881\nAmount paid Rs. 24,000\nBalance due Rs. 0',
+      ),
+    ).toBe(MedicalRecordType.BILL);
+    expect(
+      type(
+        'Metropolis Laboratory\nBill No: 77120  Collected on 01/11/2026\nHaemoglobin 13.1 g/dL  Reference range 12 - 16',
+      ),
+    ).toBe(MedicalRecordType.LAB_REPORT);
+  });
+
+  it.each([
+    ['Pharmacy bill DSP-261225-0042.pdf', MedicalRecordType.BILL],
+    ['lab_invoice_2026.jpg', MedicalRecordType.BILL],
+    ['Discharge receipt.pdf', MedicalRecordType.BILL],
+    ['bilirubin blood test.pdf', MedicalRecordType.LAB_REPORT],
+  ])('reads %s from its name', (fileName, value) => {
+    expect(detectDocument({ text: '', fileName, now }).type).toEqual({
+      value,
+      from: 'filename',
+    });
+  });
+
   it('falls back to the file name when there is no text (a photo)', () => {
     expect(
       detectDocument({ text: '', fileName: 'IMG-20261012-WA0003.jpg', now }),

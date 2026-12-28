@@ -1,5 +1,6 @@
 import { Logger, Provider } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { refusal, serviceUse } from '../../common/observability/service-use';
 
 export const SMS_SENDER = 'SMS_SENDER';
 
@@ -51,13 +52,14 @@ export class TwilioSmsSender implements SmsSender {
         body: new URLSearchParams({ To: to, From: this.from, Body: body }),
       });
       if (!res.ok) {
-        this.logger.error(
-          `Twilio send to ${maskPhone(to)} failed: HTTP ${res.status}`,
-        );
+        const why = serviceUse.failed('sms', await refusal(res));
+        this.logger.error(`Twilio send to ${maskPhone(to)} failed: ${why}`);
         return false;
       }
+      serviceUse.ok('sms');
       return true;
     } catch (err) {
+      serviceUse.failed('sms', (err as Error).message);
       this.logger.error(`Twilio send to ${maskPhone(to)} failed`, err as Error);
       return false;
     }

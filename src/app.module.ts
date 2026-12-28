@@ -11,6 +11,9 @@ import { AdminModule } from './admin/admin.module';
 import { PartnerModule } from './partner/partner.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { LiveModule } from './common/live/live.module';
+import { SupportModule } from './support/support.module';
+import { VedaModule } from './veda/veda.module';
+import { AdsModule } from './ads/ads.module';
 
 @Module({
   imports: [
@@ -25,6 +28,9 @@ import { LiveModule } from './common/live/live.module';
     AiModule,
     AdminModule,
     PartnerModule,
+    SupportModule,
+    VedaModule,
+    AdsModule,
   ],
 })
 export class AppModule {}

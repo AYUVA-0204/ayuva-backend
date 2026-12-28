@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import {
@@ -280,6 +280,7 @@ export class AdminMarketplaceService {
   }
 
   async reorderTaxonomies(orderedIds: string[], actorId: string) {
+    if (!Array.isArray(orderedIds)) throw new BadRequestException('orderedIds must be a list');
     const bulkOps = orderedIds.map((id, index) => ({
       updateOne: {
         filter: { _id: new Types.ObjectId(id) },

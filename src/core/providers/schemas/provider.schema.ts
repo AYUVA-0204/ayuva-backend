@@ -133,6 +133,8 @@ export class ProviderLetterhead {
   @Prop() contactLine?: string;
   /** Registration / licence line, e.g. "Reg. no. KMC/12345 · GSTIN ...". */
   @Prop() registrationLine?: string;
+  /** NABL accreditation (certificate) number, e.g. "MC-2345". */
+  @Prop() nablNumber?: string;
   /** Printed above the page number on every page. */
   @Prop() footerNote?: string;
   /** Header accent colour as #rrggbb. */
@@ -170,6 +172,14 @@ export class Provider {
 
   @Prop()
   consultationFee?: number;
+
+  // Video consultations (Partner Portal → Settings → Organisation); the app's
+  // "Online consultation available" filter and the video fee come from these.
+  @Prop({ default: false })
+  videoConsultEnabled?: boolean;
+
+  @Prop({ min: 0 })
+  videoConsultFee?: number;
 
   // Insurers this provider is empanelled with, for out-of-pocket estimates in discovery.
   @Prop({ type: [Object], default: [] })
@@ -283,6 +293,14 @@ export class Provider {
   // department analytics.
   @Prop({ type: [String], default: [] })
   departments?: string[];
+
+  /** Super Admin configurable commission % (0-100); unset falls back to SystemSettings default. */
+  @Prop({ min: 0, max: 100 })
+  platformFeePercent?: number;
+
+  /** Diagnostic centres only: shows the in-house consulting doctor split table on Billing when true. */
+  @Prop({ default: false })
+  inHouseDoctorsEnabled?: boolean;
 }
 
 export const ProviderSchema = SchemaFactory.createForClass(Provider);

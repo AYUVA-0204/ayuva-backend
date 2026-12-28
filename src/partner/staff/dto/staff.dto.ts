@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   Equals,
@@ -20,9 +20,13 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { SPECIALIZATION_NAMES } from '../../../core/providers/medical-names';
 import { WorkingDay } from '../../../core/providers/schemas/provider.schema';
 import { IsStrongPassword } from '../../../common/validators/is-strong-password.decorator';
 import { StaffRole } from '../../rbac/partner-permissions';
+
+const normalizePhoneValue = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.replace(/[\s\-()]/g, '').trim() : value;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -56,7 +60,7 @@ export class InviteStaffDto {
   @ApiPropertyOptional({
     example: 'Cardiology',
     description:
-      "Primary department, from the organisation's list — required for hospitals",
+      "Primary department, from the standard list or the organisation's own — required for hospitals",
   })
   @IsOptional()
   @IsString()
@@ -64,10 +68,19 @@ export class InviteStaffDto {
   department?: string;
 
   @ApiPropertyOptional({
+    enum: SPECIALIZATION_NAMES,
+    description: 'Doctors: what patients find them by in the app',
+  })
+  @IsOptional()
+  @IsIn(SPECIALIZATION_NAMES)
+  specialization?: string;
+
+  @ApiPropertyOptional({
     description: 'E.164, used for SMS alerts',
     example: '+919876543210',
   })
   @IsOptional()
+  @Transform(normalizePhoneValue)
   @Matches(/^\+[1-9]\d{6,14}$/, {
     message: 'phone must be in E.164 format, e.g. +919876543210',
   })
@@ -106,8 +119,17 @@ export class UpdateStaffDto {
   @MaxLength(80)
   department?: string;
 
+  @ApiPropertyOptional({
+    enum: SPECIALIZATION_NAMES,
+    description: 'Doctors only; empty clears it',
+  })
+  @IsOptional()
+  @IsIn(['', ...SPECIALIZATION_NAMES])
+  specialization?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
+  @Transform(normalizePhoneValue)
   @Matches(/^(\+[1-9]\d{6,14})?$/, {
     message: 'phone must be in E.164 format, e.g. +919876543210',
   })
@@ -140,6 +162,16 @@ export class UpdateStaffDto {
   revenueSharePercent?: number | null;
 
   @ApiPropertyOptional({
+    nullable: true,
+    description: "This doctor's consultation fee (null: the organisation's)",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  consultationFee?: number | null;
+
+  @ApiPropertyOptional({
     description: 'Diagnostic centres: role type Field collector',
   })
   @IsOptional()
@@ -159,6 +191,7 @@ export class HandoffDto {
 
 /** Portal features that keep per-member preferences. */
 export const PREFERENCE_KEYS = [
+  'vaultSearch',
   'imaging',
   'clinical',
   'sidebar',
@@ -187,6 +220,7 @@ export class UpdateOwnStaffProfileDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @Transform(normalizePhoneValue)
   @Matches(/^(\+[1-9]\d{6,14})?$/, {
     message: 'phone must be in E.164 format, e.g. +919876543210',
   })

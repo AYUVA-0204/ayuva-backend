@@ -17,7 +17,7 @@ describe('parseCv', () => {
     expect(r.textRead).toBe(true);
     expect(r.qualifications.map((q) => q.value)).toEqual(['MBBS', 'MD', 'DM']);
     expect(r.specialty.map((s) => s.value)).toEqual(
-      expect.arrayContaining(['Cardiology', 'General Medicine']),
+      expect.arrayContaining(['Cardiologist', 'General Physician']),
     );
     expect(r.registrationNumber?.value).toBe('54321');
     expect(r.languages.map((l) => l.value)).toEqual([

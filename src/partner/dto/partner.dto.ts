@@ -23,6 +23,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ProviderCategory } from '../../core/providers/schemas/provider.schema';
+import { OptionalDepartment } from '../departments/department.dto';
+import { OVERVIEW_RANGES, type OverviewRange } from '../dashboard-overview';
 import { IsStrongPassword } from '../../common/validators/is-strong-password.decorator';
 
 /** P01 — partner sign-up. Creates a login plus a PENDING provider profile awaiting admin verification. */
@@ -129,6 +131,15 @@ export class UpdatePartnerProfileDto {
 
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) experienceYears?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) consultationFee?: number;
+  @ApiPropertyOptional({ description: 'Offer video consultations (the app shows them)' })
+  @IsOptional()
+  @IsBoolean()
+  videoConsultEnabled?: boolean;
+  @ApiPropertyOptional({ description: 'Video consultation fee (INR); the in-person fee if left empty' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  videoConsultFee?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() bio?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() phone?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() profileImageUrl?: string;
@@ -153,22 +164,37 @@ export class UpdatePartnerProfileDto {
   @ApiPropertyOptional({ type: [String], description: 'Departments / units, e.g. Cardiology, OPD, ICU' })
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(40)
+  @ArrayMaxSize(150)
   @IsString({ each: true })
   departments?: string[];
+
+  @ApiPropertyOptional({ description: 'Diagnostic centres only: enable in-house consulting doctors billing split' })
+  @IsOptional()
+  @IsBoolean()
+  inHouseDoctorsEnabled?: boolean;
 }
 
 export class PartnerAppointmentsQueryDto {
-  @ApiPropertyOptional({ enum: ['incoming', 'today', 'upcoming', 'completed'] })
+  @ApiPropertyOptional({
+    enum: ['incoming', 'today', 'waiting', 'upcoming', 'completed'],
+  })
   @IsOptional()
-  @IsIn(['incoming', 'today', 'upcoming', 'completed'])
-  scope?: 'incoming' | 'today' | 'upcoming' | 'completed';
+  @IsIn(['incoming', 'today', 'waiting', 'upcoming', 'completed'])
+  scope?: 'incoming' | 'today' | 'waiting' | 'upcoming' | 'completed';
 
   @ApiPropertyOptional({ description: 'Only appointments assigned to me' })
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   mine?: boolean;
+}
+
+/** The period the dashboard's overview chart covers. */
+export class DashboardOverviewQueryDto {
+  @ApiPropertyOptional({ enum: OVERVIEW_RANGES, default: 'month' })
+  @IsOptional()
+  @IsIn(OVERVIEW_RANGES as unknown as string[])
+  range?: OverviewRange;
 }
 
 /** Hospital/clinic front desk: who sees this patient, under which department. */
@@ -178,7 +204,7 @@ export class AssignAppointmentDto {
   @IsMongoId()
   memberId?: string | null;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() department?: string;
+  @OptionalDepartment() department?: string;
 }
 
 export class RejectAppointmentDto {
@@ -189,6 +215,23 @@ export class PartnerRescheduleDto {
   @ApiProperty({ description: 'An OPEN slot belonging to this provider' })
   @IsString()
   newSlotId: string;
+}
+
+export class ShiftScheduleDto {
+  @ApiProperty({ enum: [15, 30] })
+  @IsInt()
+  @IsIn([15, 30])
+  minutes: 15 | 30;
+
+  @ApiPropertyOptional({ example: '2026-12-08' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  date?: string;
+
+  @ApiPropertyOptional({ description: 'Doctor member id (defaults to all active slots on date)' })
+  @IsOptional()
+  @IsMongoId()
+  memberId?: string;
 }
 
 export class PartnerFollowUpDto {
@@ -212,7 +255,7 @@ export class PartnerBookDto {
 
   @ApiPropertyOptional() @IsOptional() @IsMongoId() memberId?: string;
 
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) department?: string;
+  @OptionalDepartment() department?: string;
 }
 
 export class PartnerSlotsQueryDto {

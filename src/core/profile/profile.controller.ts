@@ -146,6 +146,20 @@ export class ProfileController {
     return this.profileService.intakeQr(user.sub, tz);
   }
 
+  @Get('emergency-card')
+  @ApiOperation({
+    summary: 'Emergency Card QR: an emergency department can open it',
+  })
+  emergencyCard(@CurrentUser() user: JwtPayload) {
+    return this.profileService.emergencyCard(user.sub);
+  }
+
+  @Post('emergency-card/renew')
+  @ApiOperation({ summary: 'Make a new Emergency Card and end the old one' })
+  renewEmergencyCard(@CurrentUser() user: JwtPayload) {
+    return this.profileService.emergencyCard(user.sub, true);
+  }
+
   @Get('emergency-contact')
   @ApiOperation({
     summary:

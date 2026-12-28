@@ -57,6 +57,12 @@ export class RecordVitalsDto {
   @Min(0)
   @Max(120)
   rr?: number;
+  @ApiPropertyOptional({ description: 'End-tidal CO2 (mmHg)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(150)
+  etco2?: number;
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()

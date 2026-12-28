@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, SchemaTypes, Types } from 'mongoose';
 import { CodedDiagnosis, CodedDiagnosisSchema } from './coded-diagnosis.schema';
+import { KeyFrame, KeyFrameSchema } from './key-frame.schema';
 
 export enum NoteStatus {
   DRAFT = 'draft',
@@ -28,6 +29,8 @@ export class NoteVitals {
   @Prop() respiratoryRate?: string;
   @Prop() weight?: string;
   @Prop() height?: string;
+  @Prop() bmi?: string;
+  @Prop() sugar?: string;
 }
 export const NoteVitalsSchema = SchemaFactory.createForClass(NoteVitals);
 
@@ -117,6 +120,10 @@ export class ConsultationNote {
 
   @Prop({ type: [NoteSketchSchema], default: [] })
   sketches: NoteSketch[];
+
+  /** Scan pictures from the imaging viewer, printed on the visit summary. */
+  @Prop({ type: [KeyFrameSchema], default: [] })
+  keyFrames: KeyFrame[];
 
   // 'mock' | 'real' when the AYUVA Scribe structured it, 'manual' when typed straight into sections.
   @Prop({ type: String, enum: ['mock', 'real', 'manual'], default: 'manual' })

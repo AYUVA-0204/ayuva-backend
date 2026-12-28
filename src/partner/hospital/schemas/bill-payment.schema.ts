@@ -10,6 +10,8 @@ export enum DeskPaymentMethod {
   CHEQUE = 'cheque',
   INSURANCE = 'insurance',
   CORPORATE = 'corporate',
+  // The patient's Medical Wallet: only with their approval (PartnerWalletPayService), never at a counter.
+  AYUVA_CARE_PAY = 'ayuva_care_pay',
 }
 
 /** Shares an insurer or employer pays later, rather than money taken at the desk. */
@@ -40,6 +42,20 @@ export class BillPaymentPart {
 export const BillPaymentPartSchema =
   SchemaFactory.createForClass(BillPaymentPart);
 
+/** Money given back against a receipt. The receipt itself never changes. */
+@Schema({ _id: false })
+export class BillRefund {
+  @Prop({ required: true }) refundNo: string;
+  @Prop({ required: true, min: 0 }) amount: number;
+  @Prop({ type: String, enum: DeskPaymentMethod, required: true })
+  method: DeskPaymentMethod;
+  @Prop({ required: true, trim: true }) reason: string;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+  @Prop({ default: 'original' }) destination?: string;
+}
+export const BillRefundSchema = SchemaFactory.createForClass(BillRefund);
+
 export type BillPaymentDocument = HydratedDocument<PartnerBillPayment>;
 
 /**
@@ -51,6 +67,14 @@ export type BillPaymentDocument = HydratedDocument<PartnerBillPayment>;
 export class PartnerBillPayment {
   @Prop({ required: true, unique: true })
   receiptNo: string;
+
+  /** Sequential tax-invoice number per organisation (INV-0001). */
+  @Prop({ index: true, sparse: true })
+  invoiceNo?: string;
+
+  /** Treating doctor attributed to this fee (for solo clinic / doctor earnings split). */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerMember', index: true, sparse: true })
+  memberId?: Types.ObjectId;
 
   @Prop({
     type: SchemaTypes.ObjectId,
@@ -78,6 +102,18 @@ export class PartnerBillPayment {
   // Sum of the parts.
   @Prop({ required: true, min: 0 })
   total: number;
+
+  @Prop({ type: [BillRefundSchema], default: [] })
+  refunds: BillRefund[];
+
+  // Sum of the refunds.
+  @Prop({ default: 0, min: 0 })
+  refunded: number;
+
+  // Medical Wallet money on this receipt that can still go back: what was really
+  // taken, less what was returned. Care Pay receipts without it never proved a payment.
+  @Prop({ min: 0 })
+  walletHeld?: number;
 
   @Prop({ required: true })
   receivedAt: Date;

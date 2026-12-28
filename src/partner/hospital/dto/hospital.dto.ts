@@ -20,7 +20,14 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import { BedStatus, WARD_TYPES, WardGender } from '../schemas/ward.schema';
+import {
+  ADMISSION_TYPES,
+  type AdmissionType,
+  DIETS,
+  type Diet,
+} from '../schemas/admission.schema';
 import { ClaimStatus } from '../schemas/insurance-claim.schema';
 import { DeskPaymentMethod } from '../schemas/bill-payment.schema';
 
@@ -30,11 +37,7 @@ export class CreateWardDto {
   @MinLength(2)
   @MaxLength(80)
   name: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional({ enum: WARD_TYPES })
   @IsOptional()
   @IsIn(WARD_TYPES)
@@ -53,11 +56,30 @@ export class CreateWardDto {
   @Min(1)
   @Max(200)
   bedCount: number;
-  @ApiPropertyOptional({ example: 'A-', description: 'Bed label prefix' })
+  @ApiPropertyOptional({
+    example: 'Ward-A-01',
+    description:
+      'Bed label prefix; a trailing number sets where numbering starts',
+  })
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(20)
   bedPrefix?: string;
+  @ApiPropertyOptional({
+    description:
+      'Charged per day to whoever occupies a bed here (0 or empty: no automatic bed charge)',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  dailyRate?: number;
+  @ApiPropertyOptional({ description: 'GST % on the bed charge' })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(40)
+  bedTaxPct?: number;
 }
 
 export class UpdateWardDto {
@@ -67,11 +89,7 @@ export class UpdateWardDto {
   @MinLength(2)
   @MaxLength(80)
   name?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional({ enum: WARD_TYPES })
   @IsOptional()
   @IsIn(WARD_TYPES)
@@ -96,6 +114,20 @@ export class UpdateWardDto {
   @Min(1)
   @Max(300)
   bedCapacity?: number;
+  @ApiPropertyOptional({
+    description: '0 stops the automatic bed charge for new stays',
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1_000_000)
+  dailyRate?: number;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(40)
+  bedTaxPct?: number;
 }
 
 export class AddBedsDto {
@@ -161,7 +193,44 @@ export class SetBedStatusDto {
   status: BedStatus;
 }
 
+export class AdmissionDepositDto {
+  @ApiProperty()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(10_000_000)
+  amount: number;
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'bank_transfer', 'cheque'] })
+  @IsIn(['cash', 'card', 'upi', 'bank_transfer', 'cheque'])
+  method: 'cash' | 'card' | 'upi' | 'bank_transfer' | 'cheque';
+  @ApiPropertyOptional({ description: 'Card slip, UPI or cheque number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+}
+
+export class AdmitVitalsDto {
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(10) @Max(300) hr?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(40) @Max(100) spo2?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(4) @Max(80) rr?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(40) @Max(300) systolic?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(20) @Max(200) diastolic?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(25) @Max(45) tempC?: number;
+}
+
 export class AdmitDto {
+  @ApiPropertyOptional({
+    description: 'The emergency visit this admission ends',
+  })
+  @IsOptional()
+  @IsMongoId()
+  erVisitId?: string;
+  @ApiPropertyOptional({
+    description: 'The outpatient visit this admission starts from',
+  })
+  @IsOptional()
+  @IsMongoId()
+  appointmentId?: string;
   @ApiPropertyOptional({ description: 'Ayuva patient linked to this hospital' })
   @IsOptional()
   @IsMongoId()
@@ -184,11 +253,7 @@ export class AdmitDto {
   gender?: string;
   @ApiProperty() @IsMongoId() wardId: string;
   @ApiProperty() @IsMongoId() bedId: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() attendingMemberId?: string;
   @ApiPropertyOptional()
   @IsOptional()
@@ -199,11 +264,61 @@ export class AdmitDto {
   @IsOptional()
   @IsISO8601()
   expectedDischargeAt?: string;
+  @ApiPropertyOptional({
+    description: 'Walk-ins only; Ayuva patients have them on their record',
+    example: 'Penicillin',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  allergies?: string;
+  @ApiPropertyOptional({ enum: ADMISSION_TYPES, default: 'planned' })
+  @IsOptional()
+  @IsIn(ADMISSION_TYPES)
+  admissionType?: AdmissionType;
+  @ApiPropertyOptional({
+    description: 'Medico-legal case: brought by, police station, MLC number',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  mlcDetails?: string;
+  @ApiPropertyOptional({
+    type: () => AdmissionDepositDto,
+    description: 'Advance deposit taken at the desk (becomes a receipt)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdmissionDepositDto)
+  deposit?: AdmissionDepositDto;
+  @ApiPropertyOptional({
+    type: () => AdmitVitalsDto,
+    description: 'Vitals carried over from OPD consultation or ER triage',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AdmitVitalsDto)
+  vitals?: AdmitVitalsDto;
+}
+
+export class SetDietDto {
+  @ApiProperty({ enum: DIETS })
+  @IsIn(DIETS)
+  type: Diet;
+  @ApiPropertyOptional({ example: 'CT abdomen at 10 am' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  note?: string;
+  @ApiPropertyOptional({ description: 'Fasting until' })
+  @IsOptional()
+  @IsISO8601()
+  until?: string;
 }
 
 export class TransferDto {
-  @ApiProperty() @IsMongoId() wardId: string;
-  @ApiProperty() @IsMongoId() bedId: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() wardId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() bedId?: string;
   @ApiPropertyOptional({
     enum: ['female', 'male', 'other'],
     description:
@@ -212,11 +327,7 @@ export class TransferDto {
   @IsOptional()
   @IsIn(['female', 'male', 'other'])
   gender?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() attendingMemberId?: string;
   @ApiPropertyOptional()
   @IsOptional()
@@ -229,6 +340,14 @@ export class DischargeDto {
   @ApiProperty({ enum: ['routine', 'lama', 'referred', 'deceased'] })
   @IsIn(['routine', 'lama', 'referred', 'deceased'])
   type: string;
+  @ApiPropertyOptional({
+    description:
+      'Left against advice: the patient or relative who accepted the risk',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  signedBy?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -242,6 +361,17 @@ export class DischargeDto {
   @IsOptional()
   @IsBoolean()
   sendSummary?: boolean;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      "Keys from GET /admissions/:id/home-medicines: printed on the summary and added to the patient's app",
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @IsString({ each: true })
+  homeMedicines?: string[];
 
   @ApiProperty({
     description:
@@ -298,11 +428,7 @@ export class CreateClaimDto {
   @IsOptional()
   @IsIn(['cashless', 'reimbursement'])
   claimType?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiProperty() @IsNumber() @Min(0) amountClaimed: number;
   @ApiPropertyOptional()
   @IsOptional()
@@ -342,11 +468,7 @@ export class UpdateClaimDto {
   @IsOptional()
   @IsIn(['cashless', 'reimbursement'])
   claimType?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()
@@ -357,6 +479,43 @@ export class UpdateClaimDto {
   @IsString()
   @MaxLength(2000)
   notes?: string;
+}
+
+export class ClaimStageDto {
+  @ApiProperty({ enum: ['enhancement', 'final'] })
+  @IsIn(['enhancement', 'final'])
+  stage: 'enhancement' | 'final';
+
+  @ApiProperty({ description: 'The new total asked of the insurer' })
+  @IsNumber()
+  @Min(1)
+  amountClaimed: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class ClaimReplyDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  note: string;
+}
+
+export class RefundDto {
+  @ApiProperty() @IsNumber() @Min(0.01) amount: number;
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'bank_transfer', 'ayuva_care_pay'] })
+  @IsIn(['cash', 'card', 'upi', 'bank_transfer', 'ayuva_care_pay'])
+  method: DeskPaymentMethod;
+  @ApiProperty() @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  @ApiPropertyOptional({ enum: ['wallet', 'original'] })
+  @IsOptional()
+  @IsIn(['wallet', 'original'])
+  destination?: 'wallet' | 'original';
 }
 
 export class ClaimStatusDto {
@@ -423,7 +582,15 @@ export class BillPaymentPartDto {
 /** A bill settled at the billing desk, possibly through several payment methods. */
 export class RecordBillPaymentDto {
   @ApiPropertyOptional() @IsOptional() @IsMongoId() admissionId?: string;
+  @ApiPropertyOptional({
+    description:
+      'An unpaid visit this receipt settles (e.g. the fee taken in Clinical Notes); it is marked paid',
+  })
+  @IsOptional()
+  @IsMongoId()
+  appointmentId?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() patientId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() memberId?: string;
   @ApiPropertyOptional({
     description: 'Required without an admission or patient',
   })
@@ -455,6 +622,32 @@ export class VoidBillPaymentDto {
   @MinLength(5)
   @MaxLength(300)
   reason: string;
+}
+
+/** Care Pay by QR, step 1: scan the patient's Emergency/Intake QR and email them an OTP. */
+export class StartWalletChargeDto {
+  @ApiProperty({ description: "The patient's Emergency/Intake QR payload, as scanned" })
+  @IsString()
+  @MinLength(5)
+  code: string;
+  @ApiProperty({ example: 450 })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(1_000_000)
+  amount: number;
+  @ApiPropertyOptional({ example: 'OPD consultation + pharmacy' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  description?: string;
+}
+
+/** Care Pay by QR, step 2: the patient reads the emailed code back to approve the charge. */
+export class ConfirmWalletChargeDto {
+  @ApiProperty({ description: 'The 6-digit code emailed to the patient' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code' })
+  otp: string;
 }
 
 /** Extra staff for a busy window picked from Busy hours or a shift suggestion. */

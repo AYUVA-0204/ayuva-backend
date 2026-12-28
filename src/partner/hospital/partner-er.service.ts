@@ -32,6 +32,9 @@ import {
   UpdateErPatientDto,
 } from './dto/er.dto';
 import { dayKey, dayStart } from './clock';
+import { PartnerErCardService } from './partner-er-card.service';
+import { LisSample, LisSampleDocument } from './schemas/lis-sample.schema';
+import { PartnerVital, VitalDocument } from './schemas/telemetry.schema';
 import {
   TRIAGE_LEVELS,
   TriageLevel,
@@ -60,6 +63,11 @@ export class PartnerErService {
     private readonly memberModel: Model<PartnerMemberDocument>,
     @InjectModel(PartnerAdmission.name)
     private readonly admissionModel: Model<AdmissionDocument>,
+    @InjectModel(PartnerVital.name)
+    private readonly vitalModel: Model<VitalDocument>,
+    @InjectModel(LisSample.name)
+    private readonly lisModel: Model<LisSampleDocument>,
+    private readonly cards: PartnerErCardService,
     private readonly notifier: PartnerNotifierService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
@@ -136,11 +144,20 @@ export class PartnerErService {
   }
 
   async get(actor: PartnerActor, id: string) {
-    return this.toResponse(await this.load(actor, id), new Date());
+    const visit = await this.load(actor, id);
+    return {
+      ...this.toResponse(visit, new Date()),
+      medical: visit.patientId
+        ? await this.cards.medical(actor, visit.patientId)
+        : null,
+    };
   }
 
   async register(actor: PartnerActor, dto: RegisterErDto) {
-    const name = dto.patientName?.trim();
+    const holder = dto.cardCode
+      ? await this.cards.link(actor, dto.cardCode)
+      : null;
+    const name = dto.patientName?.trim() || holder?.fullName;
     if (!name && !dto.unidentified)
       throw new BadRequestException(
         "Enter the patient's name, or mark them unidentified",
@@ -163,6 +180,7 @@ export class PartnerErService {
           erNo: await this.nextErNo(actor, arrivedAt, attempt),
           arrivedAt,
           arrivalMode: dto.arrivalMode ?? 'walk_in',
+          patientId: holder?._id,
           patientName: name || unknownName,
           unidentified: !name,
           age: dto.age,
@@ -187,7 +205,13 @@ export class PartnerErService {
       ...(dto.triage && { level: dto.triage.level }),
     });
     await this.maybeAlert(actor, visit!);
-    return this.toResponse(visit!, new Date());
+    return {
+      ...this.toResponse(visit!, new Date()),
+      contactAlert:
+        holder && dto.alertContact
+          ? await this.cards.alertContact(actor, holder._id)
+          : null,
+    };
   }
 
   async triage(actor: PartnerActor, id: string, dto: TriageDto) {
@@ -246,9 +270,26 @@ export class PartnerErService {
     dto: UpdateErPatientDto,
   ) {
     const visit = await this.load(actor, id);
+    if (visit.mlc?.isMlc) {
+      // A medico-legal record is evidence: once closed, only an unknown patient's identity can be added.
+      if (visit.status === ErStatus.CLOSED && !visit.unidentified)
+        throw new BadRequestException(
+          `${visit.erNo} is a closed medico-legal case and can't be changed`,
+        );
+      if (dto.mlc && !dto.mlc.isMlc)
+        throw new BadRequestException(
+          'A medico-legal case stays one. Add a note if it was marked by mistake',
+        );
+    }
     const changed: string[] = [];
+    if (dto.cardCode) {
+      const holder = await this.cards.link(actor, dto.cardCode);
+      visit.patientId = holder._id;
+      dto.patientName = holder.fullName;
+      changed.push('emergency_card');
+    }
     for (const [k, v] of Object.entries(dto) as [string, unknown][]) {
-      if (v === undefined || k === 'mlc') continue;
+      if (v === undefined || k === 'mlc' || k === 'cardCode') continue;
       visit.set(k, v === '' ? undefined : v);
       changed.push(k);
     }
@@ -300,6 +341,52 @@ export class PartnerErService {
       ...(admissionNo && { admissionNo }),
     });
     return this.toResponse(visit, new Date());
+  }
+
+  /** The emergency visit an admission starts from, checked before a bed is taken. */
+  async forAdmission(actor: PartnerActor, id: string) {
+    if (!actor.permissions.includes(Perm.ER_TRIAGE))
+      throw new ForbiddenException(
+        'A nurse or doctor sends emergency patients to a ward',
+      );
+    const visit = await this.load(actor, id);
+    this.assertOpen(visit);
+    return visit;
+  }
+
+  /** Vitals and tests from the emergency department follow the patient to the ward. */
+  async carryToWard(
+    actor: PartnerActor,
+    visit: ErVisitDocument,
+    admission: AdmissionDocument,
+  ) {
+    for (const t of visit.triage) {
+      const v = t.vitals;
+      if (!v || !(v.hr || v.sbp || v.spo2 || v.rr || v.temp)) continue;
+      await this.vitalModel.create({
+        providerId: actor.provider._id,
+        admissionId: admission._id,
+        at: t.at,
+        hr: v.hr,
+        spo2: v.spo2,
+        rr: v.rr,
+        systolic: v.sbp,
+        diastolic: v.dbp,
+        tempC: v.temp,
+        source: 'manual',
+        byName: `${t.byName ?? 'Triage'} (emergency)`,
+      });
+    }
+    await this.lisModel
+      .updateMany(
+        { providerId: actor.provider._id, erVisitId: visit._id },
+        { $set: { admissionId: admission._id } },
+      )
+      .exec();
+    await this.dispose(actor, visit.id as string, {
+      type: 'admitted',
+      admissionId: admission.id as string,
+    });
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
@@ -405,6 +492,7 @@ export class PartnerErService {
       erNo: v.erNo,
       arrivedAt: v.arrivedAt.toISOString(),
       arrivalMode: v.arrivalMode,
+      patientId: v.patientId?.toString() ?? null,
       patientName: v.patientName,
       unidentified: v.unidentified,
       age: v.age ?? null,

@@ -34,6 +34,11 @@ export class DiagnosticTestResponseDto {
 export class LabProviderResponseDto {
   @ApiProperty()
   id: string;
+  @ApiPropertyOptional({
+    description: 'The centre on Ayuva to book with, when there is one',
+    nullable: true,
+  })
+  providerId: string | null;
   @ApiProperty()
   name: string;
   @ApiProperty()
@@ -59,6 +64,11 @@ export class LabProviderResponseDto {
 }
 
 export class LabOfferResponseDto {
+  @ApiPropertyOptional({
+    description: 'The centre on Ayuva to book with, when there is one',
+    nullable: true,
+  })
+  providerId: string | null;
   @ApiProperty()
   labId: string;
   @ApiProperty()

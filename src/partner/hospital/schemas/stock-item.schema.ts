@@ -35,6 +35,9 @@ export class StockBatch {
   @Prop({ required: true }) receivedAt: Date;
   // Serialised devices (implants): the serial numbers still in stock.
   @Prop({ type: [String], default: undefined }) serials?: string[];
+  // A recalled batch is never issued again.
+  @Prop() recalledAt?: Date;
+  @Prop({ trim: true }) recallReason?: string;
 }
 export const StockBatchSchema = SchemaFactory.createForClass(StockBatch);
 
@@ -80,6 +83,10 @@ export class StockItem {
   @Prop({ trim: true }) form?: string;
   @Prop({ trim: true }) strength?: string;
   @Prop({ type: String, enum: DRUG_SCHEDULES }) schedule?: string;
+  // GST included in the MRP.
+  @Prop({ min: 0, max: 40 }) taxPct?: number;
+  // Kept at 2–8 °C.
+  @Prop() coldChain?: boolean;
 
   // Central supply: consumable | surgical | implant | linen | other; medicines: 'medicine'.
   @Prop({ required: true, default: 'consumable' }) category: string;

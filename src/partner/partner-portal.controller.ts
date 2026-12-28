@@ -1,3 +1,12 @@
+import { PartnerAfterRxService } from './clinical/partner-after-rx.service';
+import {
+  AfterRxDto,
+  CertificateDto,
+  PlainSummaryDto,
+} from './clinical/dto/after-rx.dto';
+import { plainSummary } from './clinical/plain-summary';
+import { InsuranceService } from '../core/insurance/insurance.service';
+import { PartnerClaimFilesService } from './hospital/partner-claim-files.service';
 import {
   BadRequestException,
   Body,
@@ -55,7 +64,16 @@ import { UpdateNotificationSettingsDto } from './notify/dto/notify.dto';
 import { PartnerPatientsService } from './clinical/partner-patients.service';
 import { PartnerIntakeService } from './clinical/partner-intake.service';
 import { PlanUpdatesService } from '../core/plans/plan-updates.service';
-import { IntakeScanDto } from './clinical/dto/intake.dto';
+import { DeskRegisterDto, IntakeScanDto } from './clinical/dto/intake.dto';
+import { PartnerDeskService } from './clinical/partner-desk.service';
+import { PartnerChargesService } from './hospital/partner-charges.service';
+import {
+  AddChargeDto,
+  CreateServicePriceDto,
+  UpdateServicePriceDto,
+  VoidChargeDto,
+} from './hospital/dto/charges.dto';
+import { Types } from 'mongoose';
 import { PartnerTimelineService } from './clinical/partner-timeline.service';
 import { PartnerNotesService } from './clinical/partner-notes.service';
 import { PartnerPrescriptionsService } from './clinical/partner-prescriptions.service';
@@ -87,24 +105,38 @@ import { PartnerLabInventoryService } from './lab/partner-lab-inventory.service'
 import { PartnerLabOrdersService } from './lab/partner-lab-orders.service';
 import { PartnerLabResultsService } from './lab/partner-lab-results.service';
 import { PartnerLabCriticalService } from './lab/partner-lab-critical.service';
+import { PartnerLabCounterService } from './lab/partner-lab-counter.service';
+import { PartnerImagingReportService } from './lab/partner-imaging-report.service';
+import { ImagingReportDto } from './lab/dto/imaging-report.dto';
 import { PartnerTrendLinksService } from './lab/partner-trend-links.service';
 import { PartnerImagingSynthesisService } from './lab/partner-imaging-synthesis.service';
 import { ReorderStockDto } from './hospital/dto/stores.dto';
 import { PartnerDischargeReadinessService } from './hospital/partner-discharge-readiness.service';
+import {
+  MAX_OUTSOURCED_REPORT_BYTES,
+  PartnerLabOutsourceService,
+} from './lab/partner-lab-outsource.service';
+import { PartnerLabB2BService } from './lab/partner-lab-b2b.service';
 import { LabOrderStatus } from './lab/schemas/lab-order.schema';
 import {
   AdjustStockDto,
   AdvanceLabOrderDto,
+  RecollectDto,
   CatalogQueryDto,
   CreateCatalogItemDto,
   CreateInventoryItemDto,
   CreateLabOrderDto,
+  LabPaymentDto,
   CriticalCalloutDto,
   ImagingMeasurementDto,
   ImagingSynthesisDto,
   LabOrdersQueryDto,
   PrintLabelsDto,
   ReleaseResultDto,
+  ReleasePartialDto,
+  SendOutTestDto,
+  SaveB2BAccountDto,
+  B2BStatementQueryDto,
   RemoveImagingDto,
   SampleBoardQueryDto,
   TrackScanDto,
@@ -119,6 +151,7 @@ import { PartnerWardsService } from './hospital/partner-wards.service';
 import { PartnerClaimsService } from './hospital/partner-claims.service';
 import { PartnerAnalyticsService } from './hospital/partner-analytics.service';
 import { PartnerBillPaymentsService } from './hospital/partner-bill-payments.service';
+import { PartnerWalletPayService } from './hospital/partner-wallet-pay.service';
 import { PartnerCapacityService } from './hospital/partner-capacity.service';
 import {
   AddBedsDto,
@@ -126,14 +159,20 @@ import {
   AdmitDto,
   AllocateShiftDto,
   AnalyticsQueryDto,
+  ClaimReplyDto,
   ClaimsQueryDto,
+  ClaimStageDto,
   ClaimStatusDto,
+  ConfirmWalletChargeDto,
   CreateClaimDto,
   CreateWardDto,
   DischargeDto,
   RecordBillPaymentDto,
+  RefundDto,
   SaveWardLayoutDto,
+  SetDietDto,
   SetBedStatusDto,
+  StartWalletChargeDto,
   TransferDto,
   UpdateClaimDto,
   UpdateWardDto,
@@ -437,8 +476,10 @@ export class PartnerClinicalController {
     private readonly timeline: PartnerTimelineService,
     private readonly notes: PartnerNotesService,
     private readonly rx: PartnerPrescriptionsService,
+    private readonly after: PartnerAfterRxService,
     private readonly intakeSvc: PartnerIntakeService,
     private readonly planUpdates: PlanUpdatesService,
+    private readonly desk: PartnerDeskService,
   ) {}
 
   @Get('patients')
@@ -473,10 +514,38 @@ export class PartnerClinicalController {
     return this.intakeSvc.scan(a, dto.code);
   }
 
+  @Post('patients/register')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  @ApiOperation({
+    summary:
+      'Register a patient at the desk without the app: gets a hospital number and joins this patient list (409 if the phone is already registered here)',
+  })
+  registerAtDesk(@PartnerCtx() a: PartnerActor, @Body() dto: DeskRegisterDto) {
+    return this.desk.register(a, dto);
+  }
+
+  @Post('patients/:id/link-app')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  @ApiOperation({
+    summary:
+      "Link a desk-registered patient to their AYUVA account by scanning the app's registration QR; this organisation's records move to the account",
+  })
+  linkApp(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: IntakeScanDto,
+  ) {
+    return this.desk.linkApp(a, id, dto.code);
+  }
+
   @Get('patients/:id')
   @RequirePerm(Perm.PATIENTS_VIEW)
-  patient(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
-    return this.patients.summary(a, id);
+  async patient(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    const summary = await this.patients.summary(a, id);
+    return {
+      ...summary,
+      desk: await this.desk.details(a.provider._id, new Types.ObjectId(summary.id)),
+    };
   }
 
   @Get('patients/:id/timeline')
@@ -645,6 +714,19 @@ export class PartnerClinicalController {
     sendFile(res, buffer, fileName);
   }
 
+  @Get('prescriptions/:id/signature')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  async rxSignature(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.rx.signatureImage(a, id);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
+  }
+
   @Post('prescriptions')
   @RequirePerm(Perm.CLINICAL_WRITE)
   createRx(@PartnerCtx() a: PartnerActor, @Body() dto: CreatePrescriptionDto) {
@@ -659,6 +741,51 @@ export class PartnerClinicalController {
     @Body() dto: UpdatePrescriptionDto,
   ) {
     return this.rx.update(a, id, dto);
+  }
+
+  @Post('prescriptions/plain-summary')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({
+    summary:
+      "Preview the three plain-English points the patient's app gets when this prescription is signed",
+  })
+  plainSummary(@Body() dto: PlainSummaryDto) {
+    return {
+      points: plainSummary({
+        diagnoses: dto.diagnoses,
+        items: dto.items,
+        investigations: dto.investigations ?? [],
+        followUpDate: dto.followUpDate ?? null,
+      }),
+    };
+  }
+
+  @Post('prescriptions/:id/after')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  @ApiOperation({
+    summary:
+      'With a signed prescription: tests to book, the follow-up, a certificate',
+  })
+  afterRx(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: AfterRxDto,
+  ) {
+    return this.after.send(a, id, dto);
+  }
+
+  @Get('prescriptions/:id/certificate.pdf')
+  @RequirePerm(Perm.CLINICAL_WRITE)
+  async certificate(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() dto: CertificateDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.after.certificate(a, id, dto);
+    sendFile(res, buffer, fileName);
   }
 
   @Post('prescriptions/:id/sign')
@@ -791,7 +918,181 @@ export class PartnerLabController {
     private readonly critical: PartnerLabCriticalService,
     private readonly trendLinks: PartnerTrendLinksService,
     private readonly synthesis: PartnerImagingSynthesisService,
+    private readonly counter: PartnerLabCounterService,
+    private readonly imagingReport: PartnerImagingReportService,
+    private readonly outsource: PartnerLabOutsourceService,
+    private readonly b2b: PartnerLabB2BService,
   ) {}
+
+  // ── B2B accounts (clinics, hospitals, doctors, employers on agreed terms) ─
+  @Get('b2b-accounts')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({
+    summary: "B2B accounts with this month's orders and billed total",
+  })
+  listB2B(@PartnerCtx() a: PartnerActor) {
+    return this.b2b.list(a);
+  }
+
+  @Post('b2b-accounts')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  createB2B(@PartnerCtx() a: PartnerActor, @Body() dto: SaveB2BAccountDto) {
+    return this.b2b.create(a, dto);
+  }
+
+  @Put('b2b-accounts/:id')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  updateB2B(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SaveB2BAccountDto,
+  ) {
+    return this.b2b.update(a, id, dto);
+  }
+
+  @Get('b2b-accounts/:id/statement')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: "An account's orders, discounts and amount due for a month" })
+  b2bStatement(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() q: B2BStatementQueryDto,
+  ) {
+    return this.b2b.statement(a, id, q.month);
+  }
+
+  @Get('b2b-accounts/:id/statement.pdf')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  async b2bStatementPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query() q: B2BStatementQueryDto,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.b2b.statementPdf(a, id, q.month);
+    sendFile(res, buffer, fileName);
+  }
+
+  // ── Outsourced tests (sent to another lab) ───────────────────────────────
+  @Post('orders/:id/items/:testId/send-out')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: 'Mark a test on this order as sent to another lab' })
+  sendOutTest(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @Body() dto: SendOutTestDto,
+  ) {
+    return this.outsource.sendOut(a, id, testId, dto);
+  }
+
+  @Delete('orders/:id/items/:testId/send-out')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  cancelSendOut(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+  ) {
+    return this.outsource.cancelSendOut(a, id, testId);
+  }
+
+  @Post('orders/:id/items/:testId/send-out/report')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      "Attach the other lab's report (PDF, JPEG or PNG); it is added to the end of the final report",
+  })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_OUTSOURCED_REPORT_BYTES, files: 1 },
+    }),
+  )
+  attachOutsourcedReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.outsource.attachReport(a, id, testId, file);
+  }
+
+  @Get('orders/:id/items/:testId/send-out/report')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  async outsourcedReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('testId') testId: string,
+    @Res() res: Response,
+  ) {
+    const f = await this.outsource.readReport(a, id, testId);
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(f.buffer);
+  }
+
+  @Get('orders/:id/imaging-report')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  getImagingReport(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.imagingReport.get(a, id);
+  }
+
+  @Put('orders/:id/imaging-report')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiOperation({
+    summary: 'The scan report written in the viewer; signed with result/release',
+  })
+  saveImagingReport(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ImagingReportDto,
+  ) {
+    return this.imagingReport.save(a, id, dto);
+  }
+
+  @Post('orders/:id/key-images')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 4 * 1024 * 1024 },
+    }),
+  )
+  addKeyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('caption') caption?: string,
+  ) {
+    return this.imagingReport.addImage(a, id, file, caption);
+  }
+
+  @Get('orders/:id/key-images/:imageId')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  async keyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('imageId') imageId: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.imagingReport.image(a, id, imageId);
+    res.type('image/jpeg').set('Cache-Control', 'private, no-store').send(buffer);
+  }
+
+  @Delete('orders/:id/key-images/:imageId')
+  @RequirePerm(Perm.LAB_REPORTS_DRAFT)
+  removeKeyImage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('imageId') imageId: string,
+  ) {
+    return this.imagingReport.removeImage(a, id, imageId);
+  }
 
   @Post('orders/:id/trend-link')
   @HttpCode(200)
@@ -979,7 +1280,65 @@ export class PartnerLabController {
   @Post('orders')
   @RequirePerm(Perm.LAB_ORDERS_MANAGE)
   createOrder(@PartnerCtx() a: PartnerActor, @Body() dto: CreateLabOrderDto) {
-    return this.orders.create(a, dto);
+    return this.counter.create(a, dto);
+  }
+
+  @Post('orders/:id/payment')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({ summary: 'Take payment for an order and give a receipt' })
+  payOrder(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: LabPaymentDto,
+  ) {
+    return this.counter.pay(a, id, dto);
+  }
+
+  @Get('orders/:id/slip.pdf')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({ summary: 'Itemised bill with the collection slip' })
+  async orderSlip(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.counter.slip(a, id);
+    sendFile(res, buffer, fileName);
+  }
+
+  @Post('orders/:id/rx')
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload or attach a Referring Doctor Rx (PDF/image)' })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  uploadReferringRx(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    return this.orders.attachRx(a, id, file);
+  }
+
+  @Get('orders/:id/rx')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({ summary: 'View or download the attached Referring Doctor Rx' })
+  async getReferringRx(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName, mimeType } = await this.orders.getRx(a, id);
+    res.setHeader('Content-Type', mimeType);
+    const safe = fileName.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'");
+    res.setHeader('Content-Disposition', `inline; filename="${safe}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
   }
 
   @Patch('orders/:id')
@@ -1005,6 +1364,21 @@ export class PartnerLabController {
     @Body() dto: AdvanceLabOrderDto,
   ) {
     return this.orders.advance(a, id, dto);
+  }
+
+  @Post('orders/:id/recollect')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_ORDERS_MANAGE)
+  @ApiOperation({
+    summary:
+      'Schedule Re-Collection: back to Ordered for a new sample, with the reason and an optional time',
+  })
+  recollect(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RecollectDto,
+  ) {
+    return this.orders.recollect(a, id, dto);
   }
 
   @Post('orders/:id/samples/scan')
@@ -1053,6 +1427,16 @@ export class PartnerLabController {
     return this.results.get(a, id);
   }
 
+  @Get('orders/:id/previous-values')
+  @RequirePerm(Perm.LAB_ORDERS_VIEW)
+  @ApiOperation({
+    summary:
+      "The patient's last released value per parameter at this lab, for the Report Builder's delta column",
+  })
+  previousValues(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.results.previousValues(a, id);
+  }
+
   @Put('orders/:id/result')
   @RequirePerm(Perm.LAB_REPORTS_DRAFT)
   saveResult(
@@ -1072,6 +1456,21 @@ export class PartnerLabController {
   ) {
     const { buffer, fileName } = await this.results.preview(a, id);
     sendFile(res, buffer, fileName);
+  }
+
+  @Post('orders/:id/result/release-partial')
+  @HttpCode(200)
+  @RequirePerm(Perm.LAB_REPORTS_RELEASE)
+  @ApiOperation({
+    summary:
+      "Release Partial Report: the finished tests to the patient's vault now, marked partial; the order stays open",
+  })
+  releasePartial(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ReleasePartialDto,
+  ) {
+    return this.results.releasePartial(a, id, dto);
   }
 
   @Post('orders/:id/result/release')
@@ -1243,7 +1642,12 @@ export class PartnerHospitalController {
     private readonly claims: PartnerClaimsService,
     private readonly analytics: PartnerAnalyticsService,
     private readonly billPayments: PartnerBillPaymentsService,
+    private readonly walletPay: PartnerWalletPayService,
+    private readonly claimFiles: PartnerClaimFilesService,
+    private readonly linkedPatients: PartnerPatientsService,
+    private readonly patientInsurances: InsuranceService,
     private readonly readinessSvc: PartnerDischargeReadinessService,
+    private readonly charges: PartnerChargesService,
   ) {}
 
   @Get('wards')
@@ -1315,8 +1719,91 @@ export class PartnerHospitalController {
 
   @Get('admissions')
   @RequirePerm(Perm.WARDS_VIEW)
-  admissions(@PartnerCtx() a: PartnerActor, @Query() q: AdmissionsQueryDto) {
-    return this.wards.listAdmissions(a, q);
+  async admissions(
+    @PartnerCtx() a: PartnerActor,
+    @Query() q: AdmissionsQueryDto,
+  ) {
+    const rows = await this.wards.listAdmissions(a, q);
+    // The running bill per admission, for the "Unpaid balance" badge.
+    const bills = await this.charges.balances(
+      a,
+      rows.map((r) => r.id),
+    );
+    return rows.map((r) => ({ ...r, billing: bills.get(r.id) ?? null }));
+  }
+
+  // ── Price list and admission charges (permissions checked in the service:
+  //    ward staff or billing see and add; only admins edit prices) ──────────
+
+  @Get('service-prices')
+  @ApiOperation({ summary: "The hospital's price list (add ?all=1 for hidden items)" })
+  prices(@PartnerCtx() a: PartnerActor, @Query('all') all?: string) {
+    return this.charges.prices(a, all === '1');
+  }
+
+  @Post('service-prices')
+  @RequirePerm(Perm.ORG_SETTINGS)
+  createPrice(@PartnerCtx() a: PartnerActor, @Body() dto: CreateServicePriceDto) {
+    return this.charges.createPrice(a, dto);
+  }
+
+  @Patch('service-prices/:id')
+  @RequirePerm(Perm.ORG_SETTINGS)
+  updatePrice(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: UpdateServicePriceDto,
+  ) {
+    return this.charges.updatePrice(a, id, dto);
+  }
+
+  @Get('admissions/:id/charges')
+  @ApiOperation({
+    summary: 'The running bill: charges, GST, desk receipts and the balance (never blocks discharge)',
+  })
+  admissionBill(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.charges.bill(a, id);
+  }
+
+  @Post('admissions/:id/charges')
+  addCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: AddChargeDto,
+  ) {
+    return this.charges.addCharge(a, id, dto);
+  }
+
+  @Post('charges/:id/void')
+  @HttpCode(200)
+  voidCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: VoidChargeDto,
+  ) {
+    return this.charges.voidCharge(a, id, dto);
+  }
+
+  @Get('admissions/:id/bill.pdf')
+  async billPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.charges.billPdf(a, id);
+    sendFile(res, buffer, fileName);
+  }
+
+  @Get('admissions/:id/summary.pdf')
+  @RequirePerm(Perm.WARDS_VIEW)
+  @ApiOperation({ summary: 'Print the discharge summary (any discharged admission, walk-ins too)' })
+  async dischargeSummaryPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.charges.dischargeSummaryPdf(a, id);
+    sendFile(res, buffer, fileName);
   }
 
   @Get('admissions/readiness')
@@ -1344,6 +1831,17 @@ export class PartnerHospitalController {
     @Body() dto: TransferDto,
   ) {
     return this.wards.transfer(a, id, dto);
+  }
+
+  @Patch('admissions/:id/diet')
+  @RequirePerm(Perm.WARDS_MANAGE)
+  @ApiOperation({ summary: 'Diet or fasting (nothing by mouth), shown on the bed' })
+  setDiet(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SetDietDto,
+  ) {
+    return this.wards.setDiet(a, id, dto);
   }
 
   @Post('admissions/:id/discharge')
@@ -1377,6 +1875,106 @@ export class PartnerHospitalController {
     @Body() dto: UpdateClaimDto,
   ) {
     return this.claims.update(a, id, dto);
+  }
+
+  @Get('billing/stays')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Admissions a claim or payment can be linked to' })
+  stays(@PartnerCtx() a: PartnerActor) {
+    return this.wards.stays(a);
+  }
+
+  @Get('claims/:id')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({
+    summary: 'A claim with its documents, missing items and money split',
+  })
+  claim(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.claimFiles.detail(a, id);
+  }
+
+  @Get('claims/:id/packet.pdf')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Everything for the insurer as one PDF' })
+  async claimPacket(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Query('only') only: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName } = await this.claimFiles.packet(
+      a,
+      id,
+      only?.split(','),
+    );
+    sendFile(res, buffer, fileName);
+  }
+
+  @Post('claims/:id/files')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  addClaimFile(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.claimFiles.addFile(a, id, file);
+  }
+
+  @Delete('claims/:id/files/:fileId')
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  removeClaimFile(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('fileId') fileId: string,
+  ) {
+    return this.claimFiles.removeFile(a, id, fileId);
+  }
+
+  @Post('claims/:id/reply')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Answer the insurer’s query' })
+  replyToClaim(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ClaimReplyDto,
+  ) {
+    return this.claimFiles.reply(a, id, dto.note);
+  }
+
+  @Post('claims/:id/stage')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Ask for an enhancement, or send the final bill' })
+  claimStage(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ClaimStageDto,
+  ) {
+    return this.claims.nextStage(a, id, dto);
+  }
+
+  @Post('claims/:id/ask-patient')
+  @HttpCode(200)
+  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @ApiOperation({ summary: 'Tell the patient their share of the bill' })
+  askPatient(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.claimFiles.askPatient(a, id);
+  }
+
+  /** Insurance the patient saved in their app, for admissions and claims. */
+  @Get('patients/:id/insurance')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  async patientInsurance(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    const patient = await this.linkedPatients.assertLinked(a, id);
+    return { insurance: await this.patientInsurances.get(patient._id) };
   }
 
   @Post('claims/:id/status')
@@ -1431,7 +2029,7 @@ export class PartnerHospitalController {
   }
 
   @Post('billing/payments')
-  @RequirePerm(Perm.CLAIMS_MANAGE)
+  @RequirePerm(Perm.BILLING_VIEW)
   @ApiOperation({
     summary:
       'Record a bill settled at the billing desk — split across methods, e.g. cash + insurance',
@@ -1441,6 +2039,30 @@ export class PartnerHospitalController {
     @Body() dto: RecordBillPaymentDto,
   ) {
     return this.billPayments.create(a, dto);
+  }
+
+  @Post('billing/payments/:id/refund')
+  @HttpCode(200)
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({ summary: 'Refund all or part of a desk receipt' })
+  async refundPayment(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RefundDto,
+  ) {
+    return { refundNo: await this.billPayments.refund(a, id, dto) };
+  }
+
+  @Post('billing/online-payments/:id/refund')
+  @HttpCode(200)
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({ summary: 'Refund all or part of an online payment' })
+  refundOnlinePayment(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: RefundDto,
+  ) {
+    return this.billPayments.refundOnline(a, id, dto);
   }
 
   @Post('billing/payments/:id/void')
@@ -1455,5 +2077,33 @@ export class PartnerHospitalController {
     @Body() dto: VoidBillPaymentDto,
   ) {
     return this.billPayments.void(a, id, dto);
+  }
+
+  @Post('billing/wallet-pay/start')
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({
+    summary:
+      "Care Pay by QR, step 1 — scan the patient's Emergency/Intake QR and email them a one-time code to approve the charge",
+  })
+  startWalletCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Body() dto: StartWalletChargeDto,
+  ) {
+    return this.walletPay.start(a, dto);
+  }
+
+  @Post('billing/wallet-pay/:id/confirm')
+  @HttpCode(200)
+  @RequirePerm(Perm.BILLING_VIEW)
+  @ApiOperation({
+    summary:
+      'Care Pay by QR, step 2 — the patient reads the emailed code back to approve the charge, which then debits their Medical Wallet',
+  })
+  confirmWalletCharge(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: ConfirmWalletChargeDto,
+  ) {
+    return this.walletPay.confirm(a, id, dto.otp);
   }
 }

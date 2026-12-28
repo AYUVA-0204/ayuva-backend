@@ -22,6 +22,7 @@ import { User, UserDocument } from '../users/schemas/user.schema';
 import { ReminderQueueService } from '../../notifications/queue/reminder-queue.service';
 import { INTAKE_TTL_MS, sealIntake, validZone } from './intake-qr';
 import { intakeSecret } from './intake-secret';
+import { sealCard } from './emergency-card';
 
 /**
  * Onboarding writes (TRD §4.1). Data captured here must be immediately
@@ -66,6 +67,20 @@ export class ProfileService {
       intakeSecret(),
     );
     return { code, expiresAt: new Date(exp).toISOString() };
+  }
+
+  /** The QR on the Emergency Card; `renew` makes a new one and ends the old. */
+  async emergencyCard(userId: string, renew = false) {
+    const profile = await this.healthProfileModel
+      .findOne({ userId: new Types.ObjectId(userId) })
+      .exec();
+    let v = profile?.emergencyCard ?? 1;
+    if (renew && profile) {
+      v += 1;
+      profile.emergencyCard = v;
+      await profile.save();
+    }
+    return { code: sealCard({ uid: userId, v }, intakeSecret()) };
   }
 
   /**

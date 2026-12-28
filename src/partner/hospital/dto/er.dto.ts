@@ -108,7 +108,25 @@ export class TriageDto {
   notes?: string;
 }
 
+export class ErCardDto {
+  @ApiProperty({ description: 'The QR on the Emergency Card' })
+  @IsString()
+  @MaxLength(400)
+  code: string;
+}
+
 export class RegisterErDto {
+  @ApiPropertyOptional({ description: 'The patient’s Emergency Card' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  cardCode?: string;
+
+  @ApiPropertyOptional({ description: 'Text the card’s emergency contact' })
+  @IsOptional()
+  @IsBoolean()
+  alertContact?: boolean;
+
   @ApiPropertyOptional({
     description: 'Leave empty with unidentified=true for an unknown patient',
   })
@@ -171,6 +189,12 @@ export class RegisterErDto {
 }
 
 export class UpdateErPatientDto {
+  @ApiPropertyOptional({ description: 'Identify by Emergency Card' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  cardCode?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)

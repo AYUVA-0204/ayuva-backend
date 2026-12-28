@@ -38,16 +38,34 @@ import {
   UsageByModuleDto,
 } from './dto/admin-analytics-overview-response.dto';
 import { AiInteractionsOverTimePointDto } from './dto/admin-analytics-overview-response.dto';
-import { HealthCheckService, HealthCheckResult } from './health-checks/health-check.service';
+import { HealthCheckService } from './health-checks/health-check.service';
 import { AdminOperationsService } from '../operations/admin-operations.service';
 import { AdminIssue, IssueDomain, IssueSeverity, IssueStatus } from '../operations/schemas/admin-issue.schema';
 import { AuditLogService } from '../../audit-log/audit-log.service';
 import { AuditLog, AuditLogDocument } from '../../audit-log/schemas/audit-log.schema';
 import { QueryIssuesDto } from '../operations/dto/operations.dto';
+import { AdminPaymentsService } from '../payments/admin-payments.service';
+import {
+  LabOrderDocument,
+  PartnerLabOrder,
+} from '../../partner/lab/schemas/lab-order.schema';
+import {
+  IST_TIME_ZONE,
+  istPeriodStarts,
+  istStartOfDay,
+  istStartOfMonth,
+} from '../../common/utils/ist-calendar';
 
 const TREND_WINDOW_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const AI_INTERACTIONS_PERIOD_COUNT = 8;
+/** Bookings the clinic said yes to, whatever came after. */
+const CONFIRMED_STATUSES = [
+  AppointmentStatus.CONFIRMED,
+  AppointmentStatus.RESCHEDULED,
+  AppointmentStatus.COMPLETED,
+  AppointmentStatus.NO_SHOW,
+];
 
 export type AiInteractionsPeriod = 'daily' | 'weekly';
 
@@ -74,6 +92,9 @@ export class AdminAnalyticsService {
     private readonly healthCheckService: HealthCheckService,
     private readonly operationsService: AdminOperationsService,
     private readonly auditLogService: AuditLogService,
+    @InjectModel(PartnerLabOrder.name)
+    private readonly labOrderModel: Model<LabOrderDocument>,
+    private readonly paymentsService: AdminPaymentsService,
   ) {}
 
   async getOverview(): Promise<AdminAnalyticsOverviewResponseDto> {
@@ -213,24 +234,28 @@ export class AdminAnalyticsService {
   async getAiInteractionsOverTime(
     period: AiInteractionsPeriod = 'weekly',
   ): Promise<AiInteractionsOverTimePointDto[]> {
-    const periodMs = (period === 'daily' ? 1 : 7) * DAY_MS;
-    const now = new Date();
+    // Bars are calendar days or weeks (from Monday) in India time, ending with
+    // the current one, and the database groups on the same calendar, so every
+    // interaction lands in its bar. (Rolling windows from "now" never matched
+    // the database's midnight buckets, so every bar read zero.)
+    const periods = istPeriodStarts(new Date(), period, AI_INTERACTIONS_PERIOD_COUNT);
 
-    const periodStarts: Date[] = [];
-    for (let i = AI_INTERACTIONS_PERIOD_COUNT - 1; i >= 0; i--) {
-      periodStarts.push(new Date(now.getTime() - (i + 1) * periodMs));
-    }
-    const earliestStart = periodStarts[0];
-
-    const rows = await this.aiInteractionLogModel.aggregate([
-      { $match: { createdAt: { $gte: earliestStart } } },
+    const rows = await this.aiInteractionLogModel.aggregate<{ _id: string; count: number }>([
+      { $match: { createdAt: { $gte: periods[0].start } } },
       {
         $group: {
           _id: {
-            $dateTrunc: {
-              date: '$createdAt',
-              unit: period === 'daily' ? 'day' : 'week',
-              startOfWeek: 'monday',
+            $dateToString: {
+              format: '%Y-%m-%d',
+              timezone: IST_TIME_ZONE,
+              date: {
+                $dateTrunc: {
+                  date: '$createdAt',
+                  unit: period === 'daily' ? 'day' : 'week',
+                  startOfWeek: 'monday',
+                  timezone: IST_TIME_ZONE,
+                },
+              },
             },
           },
           count: { $sum: 1 },
@@ -238,16 +263,10 @@ export class AdminAnalyticsService {
       },
     ]);
 
-    const countByPeriodStart = new Map<string, number>(
-      rows.map((r: { _id: Date; count: number }) => [
-        new Date(r._id).toISOString(),
-        r.count,
-      ]),
-    );
-
-    return periodStarts.map((start) => ({
-      periodStart: start.toISOString(),
-      count: countByPeriodStart.get(start.toISOString()) ?? 0,
+    const countByPeriod = new Map(rows.map((r) => [r._id, r.count]));
+    return periods.map((p) => ({
+      periodStart: p.start.toISOString(),
+      count: countByPeriod.get(p.key) ?? 0,
     }));
   }
 
@@ -277,49 +296,90 @@ export class AdminAnalyticsService {
   }
 
   async getCommandCenterData() {
+    const network = await this.healthCheckService.network();
     const [
+      ecosystemHealth,
       totalUsers,
       totalAppointments,
-      upcomingAppointments,
+      confirmedAppointments,
       completedAppointments,
       totalProviders,
       aiLogsCount,
-      totalHospitals,
-      totalLabs,
-      ecosystemHealth,
+      labBookings,
       priorityQueue,
       recentActivity,
+      finance,
     ] = await Promise.all([
+      this.healthCheckService.runAll(network),
       this.userModel.countDocuments({ role: UserRole.PATIENT }),
       this.appointmentModel.countDocuments(),
-      this.appointmentModel.countDocuments({ status: AppointmentStatus.CONFIRMED }),
+      this.appointmentModel.countDocuments({
+        status: { $in: CONFIRMED_STATUSES },
+      }),
       this.appointmentModel.countDocuments({ status: AppointmentStatus.COMPLETED }),
       this.providerModel.countDocuments(),
-      this.aiInteractionLogModel.countDocuments(),
-      this.providerModel.countDocuments({ type: ProviderCategory.HOSPITAL }),
-      this.providerModel.countDocuments({ type: ProviderCategory.DIAGNOSTIC }),
-      this.healthCheckService.runAll(),
+      this.aiInteractionLogModel.countDocuments({
+        createdAt: { $gte: new Date(Date.now() - DAY_MS) },
+      }),
+      this.getLabBookings(),
       this.getPriorityQueue(),
       this.getRecentActivity(),
+      this.paymentsService.getFinanceOverview({
+        since: istStartOfMonth(new Date()),
+        currency: 'INR',
+      }),
     ]);
 
     return {
       ecosystemHealth,
       operationalKpis: {
         totalPatients: totalUsers,
-        todayAppointments: upcomingAppointments,
+        labBookings,
         completedAppointments: completedAppointments,
         activeProviders: totalProviders,
+        activeHospitals: network.hospitals.live,
+        activeLabs: network.labs.live,
         aiInteractions24h: aiLogsCount,
-        bookingConfirmationRate: totalAppointments > 0 
-          ? Math.round((completedAppointments / totalAppointments) * 1000) / 10 
-          : 96.8,
+        // No appointments yet: no rate, rather than a made-up one.
+        bookingConfirmationRate:
+          totalAppointments > 0
+            ? Math.round((confirmedAppointments / totalAppointments) * 1000) /
+              10
+            : null,
         unresolvedIssuesCount: priorityQueue.filter(i => i.status !== IssueStatus.RESOLVED && i.status !== IssueStatus.CLOSED).length,
         pendingReviewFlags: priorityQueue.filter(i => i.status === IssueStatus.OPEN || i.status === IssueStatus.TRIAGED).length,
+        financeThisMonth: {
+          gross: finance.totalGrossVolume,
+          commission: finance.platformRevenue,
+          // What AYUVA kept of the money, or the standard rate until there is any.
+          commissionPercent: finance.platformRevenue
+            ? finance.netPlatformMarginPercent
+            : finance.defaultPlatformFeePercent,
+          payments: finance.paymentsCount,
+          refunds: finance.refundsTotalAmount,
+        },
       },
       priorityQueue,
       recentActivity,
     };
+  }
+
+  /** Tests booked at labs: in the app, at a lab's desk, or by referral. */
+  private async getLabBookings(): Promise<{ total: number; today: number }> {
+    const labs = await this.providerModel.distinct('_id', {
+      type: ProviderCategory.DIAGNOSTIC,
+    });
+    const inApp = { providerId: { $in: labs } };
+    // An order made from an app booking is that same booking.
+    const atDesk = { source: { $ne: 'appointment' } };
+    const today = { createdAt: { $gte: istStartOfDay(new Date()) } };
+    const [app, desk, appToday, deskToday] = await Promise.all([
+      this.appointmentModel.countDocuments(inApp),
+      this.labOrderModel.countDocuments(atDesk),
+      this.appointmentModel.countDocuments({ ...inApp, ...today }),
+      this.labOrderModel.countDocuments({ ...atDesk, ...today }),
+    ]);
+    return { total: app + desk, today: appToday + deskToday };
   }
 
   private async getPriorityQueue() {

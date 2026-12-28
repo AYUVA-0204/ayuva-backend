@@ -4,5 +4,7 @@
 // mock data is never confused with real model output downstream.
 export enum AiSource {
   MOCK = 'mock',
+  // Worked out by fixed rules from the patient's own document: nothing made up, no model.
+  RULES = 'rules',
   REAL = 'real',
 }

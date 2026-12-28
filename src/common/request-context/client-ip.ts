@@ -1,11 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { isIP } from 'node:net';
 import type { NextFunction, Request, Response } from 'express';
 
 const PRIVATE_V4 =
   /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/;
 
 /** Strips the IPv6 wrapper around IPv4 and any port, so "::ffff:1.2.3.4" becomes "1.2.3.4". */
-export function normaliseIp(raw: string | undefined | null): string | undefined {
+export function normaliseIp(
+  raw: string | undefined | null,
+): string | undefined {
   let ip = (raw ?? '').trim();
   if (!ip) return undefined;
   ip = ip.replace(/^::ffff:/i, '');
@@ -41,11 +44,37 @@ export function isLocalIp(ip: string | undefined): boolean {
 }
 
 /**
- * The caller's public address. With `trust proxy` set, Express already reads the
- * right x-forwarded-for hop into req.ip; this also covers a proxy chain where that
- * hop is private by taking the first public x-forwarded-for entry.
+ * Headers the edge in front of the API sets to the caller's address, which the
+ * caller can't forge. On Render that's Cloudflare's: every Render service sits
+ * behind Cloudflare and then Render's own proxy, so with one trusted hop req.ip
+ * is a Cloudflare address that changes from request to request (and per-address
+ * rate limits never fill). CLIENT_IP_HEADER names them anywhere else; without
+ * it, off Render, no header is trusted.
  */
-export function clientIp(req: Pick<Request, 'ip' | 'headers'>): string | undefined {
+export function edgeIpHeaders(env: NodeJS.ProcessEnv = process.env): string[] {
+  const named = env.CLIENT_IP_HEADER?.trim();
+  if (named)
+    return named
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean);
+  return env.RENDER === 'true' ? ['cf-connecting-ip', 'true-client-ip'] : [];
+}
+
+/**
+ * The caller's public address: the edge's own header where there is one (see
+ * edgeIpHeaders), else req.ip (`trust proxy` reads the right x-forwarded-for hop
+ * into it), else the first public x-forwarded-for entry when that hop is private.
+ */
+export function clientIp(
+  req: Pick<Request, 'ip' | 'headers'>,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  for (const name of edgeIpHeaders(env)) {
+    const value = req.headers?.[name];
+    const ip = normaliseIp(Array.isArray(value) ? value[0] : value);
+    if (ip && isIP(ip) && !isLocalIp(ip)) return ip;
+  }
   const direct = normaliseIp(req.ip);
   if (direct && !isLocalIp(direct)) return direct;
   const header = req.headers?.['x-forwarded-for'];

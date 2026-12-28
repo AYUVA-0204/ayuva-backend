@@ -5,6 +5,7 @@ import { FcmPayload, FcmSender } from './fcm-sender.interface';
  * logs what would have been sent instead of calling out to FCM. */
 @Injectable()
 export class LogFcmSender implements FcmSender {
+  readonly live = false;
   private readonly logger = new Logger(LogFcmSender.name);
 
   async send(token: string, payload: FcmPayload): Promise<void> {

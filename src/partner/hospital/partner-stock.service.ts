@@ -15,6 +15,11 @@ import { WHATSAPP_SENDER } from '../../notifications/sms/whatsapp-sender';
 import type { WhatsAppSender } from '../../notifications/sms/whatsapp-sender';
 import { PartnerActor } from '../rbac/partner-perm.guard';
 import {
+  AdmissionDocument,
+  AdmissionStatus,
+  PartnerAdmission,
+} from './schemas/admission.schema';
+import {
   reorderMessage,
   reorderRef,
   suggestedReorder,
@@ -51,6 +56,7 @@ import {
   planIssue,
   usableQuantity,
 } from './stock';
+import { PartnerDocumentsService } from '../documents/partner-documents.service';
 
 const STORE_LABEL: Record<StoreKind, string> = {
   [StoreKind.PHARMACY]: 'pharmacy',
@@ -68,6 +74,7 @@ export interface IssueContext {
   reason: Extract<StockReason, 'dispensed' | 'issued'>;
   ref?: StockRef;
   patientName?: string;
+  admissionId?: Types.ObjectId;
   note?: string;
 }
 
@@ -85,8 +92,11 @@ export class PartnerStockService {
     private readonly itemModel: Model<StockItemDocument>,
     @InjectModel(StockMove.name)
     private readonly moveModel: Model<StockMoveDocument>,
+    @InjectModel(PartnerAdmission.name)
+    private readonly admissionModel: Model<AdmissionDocument>,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
+    private readonly documents: PartnerDocumentsService,
     @Inject(WHATSAPP_SENDER) private readonly whatsapp: WhatsAppSender,
   ) {}
 
@@ -136,6 +146,8 @@ export class PartnerStockService {
       form: dto.form || undefined,
       strength: dto.strength || undefined,
       schedule: pharmacy ? dto.schedule : undefined,
+      taxPct: dto.taxPct,
+      coldChain: dto.coldChain,
       category: pharmacy ? 'medicine' : (dto.category ?? 'consumable'),
       serialised: !pharmacy && !!dto.serialised,
       unit: dto.unit || 'units',
@@ -553,6 +565,7 @@ export class PartnerStockService {
         ref: ctx.ref,
         serials: p.serials,
         patientName: ctx.patientName,
+        admissionId: ctx.admissionId,
         note: ctx.note,
         byMemberId: actor.member._id,
         byName: actor.member.fullName,
@@ -563,6 +576,49 @@ export class PartnerStockService {
     await this.moveModel.insertMany(rows.reverse());
   }
 
+  /** Unopened units come back to the batches they left, newest expiry first. */
+  async putBack(
+    actor: PartnerActor,
+    store: StoreKind,
+    itemId: string,
+    from: { batchNo: string; quantity: number }[],
+    quantity: number,
+    ref: StockRef,
+    note: string,
+  ) {
+    const item = await this.load(actor, store, itemId);
+    let left = quantity;
+    for (const f of [...from].reverse()) {
+      const n = Math.min(left, f.quantity);
+      if (n <= 0) continue;
+      const batch = item.batches.find((b) => b.batchNo === f.batchNo);
+      if (!batch)
+        throw new NotFoundException(`Batch ${f.batchNo} is no longer listed`);
+      await this.itemModel.updateOne(
+        { _id: item._id, 'batches._id': batch._id },
+        { $inc: { 'batches.$.quantity': n, quantity: n } },
+      );
+      const fresh = await this.load(actor, store, itemId);
+      await this.moveModel.create({
+        providerId: actor.provider._id,
+        store,
+        itemId: item._id,
+        itemName: item.name,
+        batchNo: batch.batchNo,
+        expiryDate: batch.expiryDate,
+        delta: n,
+        balance: fresh.quantity,
+        reason: 'returned',
+        ref,
+        note,
+        byMemberId: actor.member._id,
+        byName: actor.member.fullName,
+      });
+      left -= n;
+    }
+    this.live.publish(actor.provider._id, 'pharmacy');
+  }
+
   /** Central supply: issue to a department, ward, theatre or patient. */
   async issue(
     actor: PartnerActor,
@@ -571,10 +627,19 @@ export class PartnerStockService {
     dto: IssueStockDto,
   ) {
     const item = await this.load(actor, store, id);
-    if (
-      (item.category === 'implant' || item.serialised) &&
-      !dto.patientName?.trim()
-    )
+    const stay = dto.admissionId
+      ? await this.admissionModel
+          .findOne({
+            _id: dto.admissionId,
+            providerId: actor.provider._id,
+            status: AdmissionStatus.ADMITTED,
+          })
+          .exec()
+      : null;
+    if (dto.admissionId && !stay)
+      throw new BadRequestException('That patient is not admitted here');
+    const patientName = stay?.patientName ?? dto.patientName?.trim();
+    if ((item.category === 'implant' || item.serialised) && !patientName)
       throw new BadRequestException(
         `Record the patient receiving ${item.name} — implants are traced to the patient`,
       );
@@ -586,7 +651,8 @@ export class PartnerStockService {
       await this.recordIssue(actor, store, taken, {
         reason: 'issued',
         ref: { type: dto.to.type, label: dto.to.label },
-        patientName: dto.patientName || undefined,
+        patientName: patientName || undefined,
+        admissionId: stay?._id,
         note: dto.note || undefined,
       });
     } catch (err) {
@@ -704,6 +770,8 @@ export class PartnerStockService {
       form: i.form ?? null,
       strength: i.strength ?? null,
       schedule: i.schedule ?? null,
+      taxPct: i.taxPct ?? null,
+      coldChain: !!i.coldChain,
       category: i.category,
       serialised: i.serialised,
       unit: i.unit,
@@ -744,9 +812,46 @@ export class PartnerStockService {
         invoiceNo: b.invoiceNo ?? null,
         receivedAt: b.receivedAt.toISOString(),
         serials: b.serials ?? [],
+        recallReason: b.recalledAt ? (b.recallReason ?? 'Recalled') : null,
       })),
       updatedAt: i.updatedAt?.toISOString() ?? null,
     };
+  }
+
+  /** Stock & expiry ledger PDF for Pharmacy or Central Supply. */
+  async stockLedgerPdf(actor: PartnerActor, store: StoreKind) {
+    const res = await this.list(actor, store, {});
+    const rows = res.flatMap((i) =>
+      i.batches.length
+        ? i.batches.map((b) => ({
+            name: i.name,
+            batchNo: b.batchNo,
+            expiry: b.expiryDate ? b.expiryDate.slice(0, 10) : '—',
+            state: b.state.replace('_', ' '),
+            quantity: b.quantity,
+            unit: i.unit,
+            mrp: b.mrp != null ? `Rs. ${b.mrp.toFixed(2)}` : '—',
+          }))
+        : [
+            {
+              name: i.name,
+              batchNo: '—',
+              expiry: '—',
+              state: 'no stock',
+              quantity: i.quantity,
+              unit: i.unit,
+              mrp: '—',
+            },
+          ],
+    );
+    const title = store === StoreKind.PHARMACY ? 'Pharmacy' : 'Central supply';
+    const buffer = this.documents.stockLedgerPdf(
+      title,
+      rows,
+      actor.provider,
+      await this.documents.brand(actor.provider),
+    );
+    return { buffer, fileName: `${title} Stock & Expiry Ledger.pdf` };
   }
 
   private record(
@@ -773,13 +878,14 @@ export class PartnerStockService {
   }
 }
 
-function asBatch(b: StockBatch): BatchLike {
+export function asBatch(b: StockBatch): BatchLike {
   return {
     id: b._id.toString(),
     batchNo: b.batchNo,
     expiryDate: b.expiryDate ?? null,
     quantity: b.quantity,
     receivedAt: b.receivedAt,
+    recalled: !!b.recalledAt,
   };
 }
 

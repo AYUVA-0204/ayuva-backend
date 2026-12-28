@@ -32,6 +32,10 @@ export class AccessLog {
   @Prop()
   viewerName?: string;
 
+  // Why, in the viewer's own words. Required of AYUVA admins (admin-records.service.ts).
+  @Prop({ maxlength: 300 })
+  purpose?: string;
+
   // The viewer's public address, captured from the request when the row is written.
   @Prop()
   ipAddress?: string;

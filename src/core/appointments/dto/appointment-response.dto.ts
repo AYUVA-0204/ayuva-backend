@@ -55,4 +55,21 @@ export class AppointmentResponseDto {
 
   @ApiPropertyOptional()
   cashback?: number;
+
+  @ApiProperty({
+    enum: ['in_person', 'video'],
+    description: 'In person, or a video consultation',
+  })
+  consultMode: 'in_person' | 'video';
+
+  @ApiProperty({ enum: ['pending', 'paid', 'failed', 'refunded'] })
+  paymentStatus: string;
+
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description:
+      'Rupees the patient can still pay online for this visit; null when there is nothing to pay online',
+  })
+  onlineFee: number | null;
 }

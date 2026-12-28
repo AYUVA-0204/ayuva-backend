@@ -33,6 +33,28 @@ export class ResultTest {
 }
 export const ResultTestSchema = SchemaFactory.createForClass(ResultTest);
 
+/** A slice pinned to the report as the radiologist saw it, marks included. */
+@Schema({ _id: false })
+export class KeyImage {
+  @Prop({ required: true }) id: string;
+  @Prop({ required: true }) fileRef: string;
+  @Prop({ default: '' }) caption: string;
+  // Also sent to the patient, with this note in plain words.
+  @Prop({ default: false }) forPatient: boolean;
+  @Prop({ default: '' }) patientNote: string;
+}
+export const KeyImageSchema = SchemaFactory.createForClass(KeyImage);
+
+@Schema({ _id: false })
+export class ImagingReport {
+  @Prop({ default: '' }) indication: string;
+  @Prop({ default: '' }) findings: string;
+  @Prop({ default: '' }) impression: string;
+  @Prop({ default: false }) critical: boolean;
+  @Prop({ type: [KeyImageSchema], default: [] }) keyImages: KeyImage[];
+}
+export const ImagingReportSchema = SchemaFactory.createForClass(ImagingReport);
+
 export type LabResultDocument = HydratedDocument<LabResult>;
 
 /**
@@ -54,6 +76,19 @@ export class ResultCheckEntry {
 }
 export const ResultCheckEntrySchema =
   SchemaFactory.createForClass(ResultCheckEntry);
+
+/** Finished tests sent to the patient before the rest of the order was ready. */
+@Schema({ _id: false })
+export class PartialRelease {
+  @Prop({ required: true }) at: Date;
+  @Prop({ required: true }) byName: string;
+  @Prop({ type: [String], default: [] }) tests: string[];
+  @Prop({ type: [String], default: [] }) pending: string[];
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'MedicalRecord' })
+  recordId?: Types.ObjectId;
+}
+export const PartialReleaseSchema =
+  SchemaFactory.createForClass(PartialRelease);
 
 @Schema({ timestamps: true, collection: 'partner_lab_results' })
 export class LabResult {
@@ -83,6 +118,12 @@ export class LabResult {
 
   @Prop({ type: [ResultTestSchema], default: [] })
   tests: ResultTest[];
+
+  @Prop({ type: ImagingReportSchema })
+  imagingReport?: ImagingReport;
+
+  @Prop({ type: [PartialReleaseSchema], default: [] })
+  partialReleases: PartialRelease[];
 
   // Interpretive comment written by the signing pathologist.
   @Prop({ default: '' })
@@ -114,6 +155,9 @@ export class LabResult {
 
   @Prop() draftedByName?: string;
   @Prop() releasedByName?: string;
+  // The signer's qualifications, registration and signature as they were then.
+  @Prop() signerDetails?: string;
+  @Prop() signatureRef?: string;
   @Prop() releasedAt?: Date;
 
   @Prop({

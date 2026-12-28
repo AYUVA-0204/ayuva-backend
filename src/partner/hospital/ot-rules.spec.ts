@@ -89,6 +89,12 @@ describe('OT rules', () => {
     );
   });
 
+  it('lets Wheels In start from Scheduled, with the same checks', () => {
+    expect(missingFor('scheduled', 'in_theatre', base)).toEqual(
+      missingFor('pre_op', 'in_theatre', base),
+    );
+  });
+
   it('refuses stage jumps', () => {
     expect(missingFor('scheduled', 'completed', base)[0]).toMatch(/can't go/);
     expect(missingFor('completed', 'pre_op', base)[0]).toMatch(/can't go/);

@@ -170,6 +170,18 @@ export class User {
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User', index: true, sparse: true })
   managedBy?: Types.ObjectId;
 
+  /**
+   * Registered at a hospital's desk without the app: the organisation that
+   * keeps this record. No sign-in; the phone stays on the hospital's intake
+   * (not `phone`), so the person can still sign up in the app with it.
+   */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Provider', index: true, sparse: true })
+  managedByProviderId?: Types.ObjectId;
+
+  /** A desk record whose care was moved onto the person's app account. */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
+  mergedIntoId?: Types.ObjectId;
+
   /** How they're related to the guardian: child, parent, spouse… */
   @Prop()
   relation?: string;
@@ -215,6 +227,10 @@ export class User {
   // Copied from the organisation while Ayuva has locked it: no partner tokens are accepted or issued.
   @Prop()
   facilityLockedAt?: Date;
+
+  /** AYUVA Medical Wallet balance (INR) used for Care Pay & instant refunds. */
+  @Prop({ default: 0, min: 0 })
+  medicalWalletBalance?: number;
 
   // "Terminate web tokens": access and refresh tokens issued before this are refused.
   @Prop()

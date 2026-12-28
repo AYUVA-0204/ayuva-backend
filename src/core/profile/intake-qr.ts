@@ -1,9 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from 'node:crypto';
+import { CodeKind, openCode, sealCode } from './sealed-code';
 
 /**
  * The patient's registration QR: name, time zone and emergency contact,
@@ -24,20 +19,10 @@ export interface IntakePayload {
   exp: number;
 }
 
-const keyFrom = (secret: string) =>
-  createHash('sha256').update(`ayuva-intake-qr:${secret}`).digest();
+const INTAKE: CodeKind = { prefix: INTAKE_PREFIX, purpose: 'ayuva-intake-qr' };
 
-const b64url = (b: Buffer) => b.toString('base64url');
-
-export function sealIntake(payload: IntakePayload, secret: string): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', keyFrom(secret), iv);
-  const body = Buffer.concat([
-    cipher.update(JSON.stringify(payload), 'utf8'),
-    cipher.final(),
-  ]);
-  return `${INTAKE_PREFIX}${b64url(Buffer.concat([iv, cipher.getAuthTag(), body]))}`;
-}
+export const sealIntake = (payload: IntakePayload, secret: string) =>
+  sealCode(INTAKE, payload, secret);
 
 export type OpenResult =
   | { ok: true; payload: IntakePayload }
@@ -48,34 +33,13 @@ export function openIntake(
   secret: string,
   now = Date.now(),
 ): OpenResult {
-  const raw = (code ?? '').trim();
-  if (!raw.startsWith(INTAKE_PREFIX)) return { ok: false, reason: 'malformed' };
-  let buf: Buffer;
-  try {
-    buf = Buffer.from(raw.slice(INTAKE_PREFIX.length), 'base64url');
-  } catch {
+  const r = openCode(INTAKE, code, secret);
+  if (!r.ok) return r;
+  const payload = r.data as IntakePayload | null;
+  if (!payload?.uid || typeof payload.exp !== 'number')
     return { ok: false, reason: 'malformed' };
-  }
-  if (buf.length < 12 + 16 + 2) return { ok: false, reason: 'malformed' };
-  try {
-    const decipher = createDecipheriv(
-      'aes-256-gcm',
-      keyFrom(secret),
-      buf.subarray(0, 12),
-    );
-    decipher.setAuthTag(buf.subarray(12, 28));
-    const text = Buffer.concat([
-      decipher.update(buf.subarray(28)),
-      decipher.final(),
-    ]).toString('utf8');
-    const payload = JSON.parse(text) as IntakePayload;
-    if (!payload?.uid || typeof payload.exp !== 'number')
-      return { ok: false, reason: 'malformed' };
-    if (payload.exp < now) return { ok: false, reason: 'expired' };
-    return { ok: true, payload };
-  } catch {
-    return { ok: false, reason: 'tampered' };
-  }
+  if (payload.exp < now) return { ok: false, reason: 'expired' };
+  return { ok: true, payload };
 }
 
 /** An IANA zone the runtime knows, or null. */

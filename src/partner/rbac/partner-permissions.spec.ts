@@ -44,6 +44,21 @@ describe('Partner RBAC matrix', () => {
     ).toBe(false);
   });
 
+  it('lets a hospital admin dispense and see / log vitals, but not triage or work the lab', () => {
+    for (const perm of [
+      Perm.PHARMACY_DISPENSE,
+      Perm.PHARMACY_STOCK,
+      Perm.TELEMETRY_VIEW,
+      Perm.TELEMETRY_RECORD,
+      Perm.TELEMETRY_MANAGE,
+    ]) {
+      expect(hasPerm(OrgType.HOSPITAL, StaffRole.ADMIN, perm)).toBe(true);
+    }
+    for (const perm of [Perm.ER_TRIAGE, Perm.LIS_VIEW, Perm.LIS_VERIFY]) {
+      expect(hasPerm(OrgType.HOSPITAL, StaffRole.ADMIN, perm)).toBe(false);
+    }
+  });
+
   it('never grants module permissions outside their organisation type', () => {
     for (const role of Object.values(StaffRole)) {
       expect(hasPerm(OrgType.CLINIC, role, Perm.WARDS_VIEW)).toBe(false);

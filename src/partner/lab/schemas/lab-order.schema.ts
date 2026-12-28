@@ -11,6 +11,21 @@ export enum LabOrderStatus {
   CANCELLED = 'cancelled',
 }
 
+/** A test sent to another laboratory, and the report that came back from it. */
+@Schema({ _id: false })
+export class OutsourcedTest {
+  @Prop({ required: true, trim: true }) labName: string;
+  @Prop({ trim: true }) reference?: string;
+  @Prop({ required: true }) sentAt: Date;
+  @Prop({ required: true }) sentByName: string;
+  @Prop() fileRef?: string;
+  @Prop() fileMime?: string;
+  @Prop() receivedAt?: Date;
+  @Prop() receivedByName?: string;
+}
+export const OutsourcedTestSchema =
+  SchemaFactory.createForClass(OutsourcedTest);
+
 @Schema({ _id: false })
 export class LabOrderItem {
   @Prop({ type: SchemaTypes.ObjectId, ref: 'LabCatalogItem', required: true })
@@ -21,6 +36,7 @@ export class LabOrderItem {
   @Prop({ required: true }) price: number;
   @Prop() sampleType?: string;
   @Prop({ default: 24 }) tatHours: number;
+  @Prop({ type: OutsourcedTestSchema }) outsourced?: OutsourcedTest;
 }
 export const LabOrderItemSchema = SchemaFactory.createForClass(LabOrderItem);
 
@@ -133,6 +149,7 @@ export class LabPayment {
   @Prop({ default: 'unpaid' }) status: string;
   @Prop() method?: string;
   @Prop() paidAt?: Date;
+  @Prop() receiptNo?: string;
 }
 export const LabPaymentSchema = SchemaFactory.createForClass(LabPayment);
 
@@ -167,13 +184,36 @@ export class PartnerLabOrder {
   items: LabOrderItem[];
 
   @Prop({ default: 0 })
+  subtotal: number;
+
+  @Prop({ enum: ['amount', 'percent'] })
+  discountType?: 'amount' | 'percent';
+
+  @Prop({ default: 0 })
+  discountValue: number;
+
+  @Prop({ default: 0 })
+  discountAmount: number;
+
+  @Prop({ default: 0 })
+  gstPct: number;
+
+  @Prop({ default: 0 })
+  gstAmount: number;
+
+  @Prop({ default: 0 })
   total: number;
 
   // 'walk_in' | 'appointment' | 'referral'
   @Prop({ required: true, default: 'walk_in' })
   source: string;
 
-  @Prop({ type: SchemaTypes.ObjectId, ref: 'Appointment' })
+  @Prop({
+    type: SchemaTypes.ObjectId,
+    ref: 'Appointment',
+    index: true,
+    sparse: true,
+  })
   appointmentId?: Types.ObjectId;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Referral' })
@@ -192,6 +232,13 @@ export class PartnerLabOrder {
 
   @Prop()
   referringDoctorName?: string;
+
+  /** The B2B account this order is billed to (its monthly statement). */
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'LabB2BAccount', index: true })
+  b2bAccountId?: Types.ObjectId;
+
+  @Prop()
+  b2bAccountName?: string;
 
   @Prop({ type: LabCollectionSchema, default: () => ({ type: 'lab' }) })
   sampleCollection: LabCollection;
@@ -251,6 +298,9 @@ export class PartnerLabOrder {
   @Prop()
   deliveredAt?: Date;
 
+  /** How many times a new sample was asked for (Schedule Re-Collection). */
+  @Prop({ default: 0 }) recollections?: number;
+
   @Prop({ type: SchemaTypes.ObjectId, ref: 'MedicalRecord' })
   vaultRecordId?: Types.ObjectId;
 
@@ -267,6 +317,16 @@ export class PartnerLabOrder {
   @Prop({ default: '' })
   notes: string;
 
+  /** Referring doctor's prescription uploaded/attached at lab desk (fileRef in storage). */
+  @Prop()
+  referringRxRef?: string;
+
+  @Prop()
+  referringRxName?: string;
+
+  @Prop()
+  referringRxMime?: string;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -274,4 +334,5 @@ export class PartnerLabOrder {
 export const PartnerLabOrderSchema =
   SchemaFactory.createForClass(PartnerLabOrder);
 PartnerLabOrderSchema.index({ providerId: 1, status: 1, createdAt: -1 });
+PartnerLabOrderSchema.index({ createdAt: -1 });
 PartnerLabOrderSchema.index({ providerId: 1, 'samples.barcode': 1 });

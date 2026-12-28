@@ -14,6 +14,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { HospitalsModule } from './hospitals/hospitals.module';
 import { LabsModule } from './labs/labs.module';
 import { PaymentsModule } from './payments/payments.module';
+import { OnlinePaymentsModule } from './payments/online-payments.module';
 import { AdminUsersModule } from './admin-users/admin-users.module';
 import { RolesModule } from './roles/roles.module';
 import { ContentModule } from './content/content.module';
@@ -43,6 +44,7 @@ import { FamilyModule } from './family/family.module';
     HospitalsModule,
     LabsModule,
     PaymentsModule,
+    OnlinePaymentsModule,
     AdminUsersModule,
     RolesModule,
     ContentModule,

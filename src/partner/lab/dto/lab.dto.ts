@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
+import { DeskPaymentMethod } from '../../hospital/schemas/bill-payment.schema';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -300,6 +301,41 @@ export class AdjustStockDto {
   note?: string;
 }
 
+export class LabPaymentDto {
+  @ApiProperty({ enum: ['cash', 'card', 'upi', 'insurance'] })
+  @IsIn([
+    DeskPaymentMethod.CASH,
+    DeskPaymentMethod.CARD,
+    DeskPaymentMethod.UPI,
+    DeskPaymentMethod.INSURANCE,
+  ])
+  method: DeskPaymentMethod;
+
+  @ApiPropertyOptional({ description: 'Card slip or UPI number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+
+  @ApiPropertyOptional({ enum: ['amount', 'percent'] })
+  @IsOptional()
+  @IsIn(['amount', 'percent'])
+  discountType?: 'amount' | 'percent';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountValue?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(40)
+  gstPct?: number;
+}
+
 export class CreateLabOrderDto {
   @ApiProperty() @IsMongoId() patientId: string;
 
@@ -309,6 +345,14 @@ export class CreateLabOrderDto {
   @ArrayMaxSize(40)
   @IsMongoId({ each: true })
   testIds: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'B2B account to bill; its discount applies unless a discount is given here',
+  })
+  @IsOptional()
+  @IsMongoId()
+  b2bAccountId?: string;
 
   @ApiPropertyOptional({ enum: ['lab', 'home'] })
   @IsOptional()
@@ -332,9 +376,42 @@ export class CreateLabOrderDto {
   @IsString()
   @MaxLength(1000)
   notes?: string;
+
+  @ApiPropertyOptional({ enum: ['amount', 'percent'] })
+  @IsOptional()
+  @IsIn(['amount', 'percent'])
+  discountType?: 'amount' | 'percent';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  discountValue?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(40)
+  gstPct?: number;
+
+  @ApiPropertyOptional({ type: LabPaymentDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LabPaymentDto)
+  payment?: LabPaymentDto;
 }
 
 export class UpdateLabOrderDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Tag the order to a B2B account for its statement (null to untag); the price is not changed',
+  })
+  @IsOptional()
+  @IsMongoId()
+  b2bAccountId?: string | null;
+
   @ApiPropertyOptional({ nullable: true, description: 'null to unassign' })
   @IsOptional()
   @IsMongoId()
@@ -383,6 +460,33 @@ export class UpdateLabOrderDto {
   paymentMethod?: string;
 }
 
+/** A new sample is needed (clotted, haemolysed, too little, mislabelled…). */
+export class RecollectDto {
+  @ApiProperty({ example: 'Haemolysed sample' })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(200)
+  reason: string;
+
+  @ApiPropertyOptional({ description: 'When the new sample will be taken' })
+  @IsOptional()
+  @IsISO8601()
+  scheduledAt?: string;
+
+  @ApiPropertyOptional({ enum: ['lab', 'home'] })
+  @IsOptional()
+  @IsIn(['lab', 'home'])
+  collectionType?: 'lab' | 'home';
+
+  @ApiPropertyOptional({
+    description:
+      'Tell the patient in their app (no test names on the lock screen)',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyPatient?: boolean;
+}
+
 export class AdvanceLabOrderDto {
   @ApiProperty({
     enum: ['sample_collected', 'processing', 'report_ready', 'cancelled'],
@@ -410,6 +514,11 @@ export class LabOrdersQueryDto {
   assigned?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) q?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() patientId?: string;
+
+  @ApiPropertyOptional({ enum: ['unpaid'] })
+  @IsOptional()
+  @IsIn(['unpaid'])
+  payment?: 'unpaid';
 }
 
 export class ResultValueDto {
@@ -606,6 +715,102 @@ export class ReleaseResultDto {
   @IsString()
   @MaxLength(200)
   verificationPassword?: string;
+}
+
+export class SendOutTestDto {
+  @ApiProperty({ example: 'Metropolis Reference Lab' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  labName: string;
+
+  @ApiPropertyOptional({
+    description: "The other lab's accession or docket number",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  reference?: string;
+}
+
+export class SaveB2BAccountDto {
+  @ApiProperty() @IsString() @MinLength(2) @MaxLength(120) name: string;
+  @ApiPropertyOptional({
+    enum: ['clinic', 'hospital', 'doctor', 'corporate', 'other'],
+  })
+  @IsOptional()
+  @IsIn(['clinic', 'hospital', 'doctor', 'corporate', 'other'])
+  kind?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  contactName?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  phone?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  email?: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  gstin?: string;
+  @ApiProperty({ example: 15 })
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  discountPct: number;
+  @ApiPropertyOptional({
+    description:
+      'An Ayuva organisation whose referrals are tagged automatically',
+  })
+  @IsOptional()
+  @IsMongoId()
+  linkedProviderId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class B2BStatementQueryDto {
+  @ApiProperty({ example: '2026-12' })
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/)
+  month: string;
+}
+
+export class ReleasePartialDto {
+  @ApiPropertyOptional({
+    description:
+      'Confirms the checks on the finished tests were reviewed; required when any are flagged',
+  })
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeChecks?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'What was done about a possible contamination on a finished test',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  checksNote?: string;
+
+  @ApiPropertyOptional({ description: 'A comment printed on this part only' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
 }
 
 export class TrackScanDto {

@@ -28,6 +28,22 @@ export class ClaimEvent {
 }
 export const ClaimEventSchema = SchemaFactory.createForClass(ClaimEvent);
 
+/** Something staff added for the insurer, e.g. to answer a query. */
+@Schema()
+export class ClaimFile {
+  _id: Types.ObjectId;
+  @Prop({ required: true }) name: string;
+  @Prop({ required: true }) ref: string;
+  @Prop({ required: true }) mime: string;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+}
+export const ClaimFileSchema = SchemaFactory.createForClass(ClaimFile);
+
+/** Cashless claims are asked for in steps: before treatment, for more, then for the final bill. */
+export const CLAIM_STAGES = ['preauth', 'enhancement', 'final'] as const;
+export type ClaimStage = (typeof CLAIM_STAGES)[number];
+
 export type InsuranceClaimDocument = HydratedDocument<InsuranceClaim>;
 
 /** Insurance / TPA claim tracked by the hospital's billing desk (Billing & Claims). */
@@ -68,6 +84,12 @@ export class InsuranceClaim {
   // 'cashless' | 'reimbursement'
   @Prop({ default: 'cashless' })
   claimType: string;
+
+  @Prop({ type: String, enum: CLAIM_STAGES, default: 'preauth' })
+  stage: ClaimStage;
+
+  @Prop({ type: [ClaimFileSchema], default: [] })
+  files: ClaimFile[];
 
   @Prop({ trim: true })
   department?: string;

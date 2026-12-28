@@ -25,6 +25,7 @@ import { PartnerContextService } from '../partner-context.service';
 import { WsUpgradeRouter } from './ws-upgrade-router.service';
 import { TokenRevocationService } from '../../auth/services/token-revocation.service';
 import { validRoomId, WarRooms } from './war-room';
+import { guestKey, ScanInvitesService } from '../lab/scan-invites.service';
 
 export const LIVE_PATH = '/api/v1/partner/live';
 
@@ -60,6 +61,8 @@ interface Conn {
   watching?: Set<string> | 'all';
   /** May join a war room on a scan. */
   canViewImaging?: boolean;
+  /** An invited specialist: only these scans, in the organisation that invited them. */
+  guest?: { providerId: string; studies: Set<string> };
   person?: { id: string; name: string };
 }
 
@@ -101,6 +104,7 @@ export class PartnerLiveGateway implements OnModuleInit, OnModuleDestroy {
     private readonly context: PartnerContextService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly revocation: TokenRevocationService,
+    private readonly invites: ScanInvitesService,
   ) {}
 
   onModuleInit(): void {
@@ -167,6 +171,8 @@ export class PartnerLiveGateway implements OnModuleInit, OnModuleDestroy {
     }
     if (msg.t === 'auth' && !conn.userId && typeof msg.token === 'string')
       await this.authenticate(conn, msg.token);
+    else if (msg.t === 'guest' && !conn.userId && typeof msg.token === 'string')
+      await this.welcomeGuest(conn, msg.token);
     else if (msg.t === 'watch' && conn.canWatch)
       conn.watching =
         msg.admissions === 'all'
@@ -182,9 +188,11 @@ export class PartnerLiveGateway implements OnModuleInit, OnModuleDestroy {
   }
 
   private joinRoom(conn: Conn, room: unknown): void {
-    if (!conn.canViewImaging || !conn.providerId || !conn.person) return;
+    const scope = conn.guest?.providerId ?? conn.providerId;
+    if (!conn.canViewImaging || !scope || !conn.person) return;
     if (!validRoomId(room)) return;
-    if (!this.warRooms.join(conn, conn.providerId, room, conn.person))
+    if (conn.guest && !conn.guest.studies.has(room)) return;
+    if (!this.warRooms.join(conn, scope, room, conn.person))
       this.send(conn, { t: 'room.full' });
   }
 
@@ -195,6 +203,31 @@ export class PartnerLiveGateway implements OnModuleInit, OnModuleDestroy {
       // A browser that can't keep up skips frames rather than queueing them.
       if (wanted && conn.ws.bufferedAmount < MAX_BUFFERED_BYTES)
         this.send(conn, { t: 'vitals', ...frame });
+    }
+  }
+
+  /**
+   * Guests are kept out of the organisation's own list of connections, so the
+   * only thing they ever receive is the shared view.
+   */
+  private async welcomeGuest(conn: Conn, token: string): Promise<void> {
+    try {
+      const { invite, studies } = await this.invites.guest(token);
+      if (conn.ws.readyState !== WebSocket.OPEN) return;
+      if (conn.authTimer) clearTimeout(conn.authTimer);
+      conn.userId = guestKey(invite.id as string);
+      conn.guest = { providerId: invite.providerId.toString(), studies };
+      conn.canViewImaging = true;
+      conn.person = { id: conn.userId, name: `${invite.guestName} (guest)` };
+      this.index(this.byUser, conn.userId, conn);
+      conn.expiryTimer = setTimeout(
+        () => conn.ws.close(LIVE_CLOSE.FROZEN, 'invitation ended'),
+        Math.max(0, invite.expiresAt.getTime() - Date.now()),
+      );
+      conn.expiryTimer.unref();
+      this.send(conn, { t: 'ready' });
+    } catch {
+      conn.ws.close(LIVE_CLOSE.FROZEN, 'invitation ended');
     }
   }
 

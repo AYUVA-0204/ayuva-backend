@@ -1,3 +1,10 @@
+import { AppNotificationsService } from '../../notifications/app-notifications.service';
+import { StaffRole } from '../rbac/partner-permissions';
+import {
+  MemberStatus,
+  PartnerMember,
+  PartnerMemberDocument,
+} from '../staff/schemas/partner-member.schema';
 import {
   BadRequestException,
   Injectable,
@@ -59,6 +66,7 @@ export interface IncomingFrame {
   hr?: unknown;
   spo2?: unknown;
   rr?: unknown;
+  etco2?: unknown;
   ecg?: unknown;
   fs?: unknown;
 }
@@ -71,7 +79,7 @@ export interface LiveMonitor {
   bedId?: string;
   admissionId: string | null;
   boundAt: number;
-  samples: { at: number; hr?: number; spo2?: number; rr?: number }[];
+  samples: { at: number; hr?: number; spo2?: number; rr?: number; etco2?: number }[];
   savedAt: number;
 }
 
@@ -88,6 +96,7 @@ export function cleanFrame(raw: IncomingFrame) {
   const hr = inRange(raw.hr, 0, 350);
   const spo2 = inRange(raw.spo2, 0, 100);
   const rr = inRange(raw.rr, 0, 120);
+  const etco2 = inRange(raw.etco2, 0, 150);
   const fs = inRange(raw.fs, 50, 1000);
   const ecg =
     Array.isArray(raw.ecg) &&
@@ -95,7 +104,14 @@ export function cleanFrame(raw: IncomingFrame) {
     raw.ecg.every((n) => typeof n === 'number' && Number.isFinite(n))
       ? (raw.ecg as number[])
       : undefined;
-  return { hr, spo2, rr, ecg: fs ? ecg : undefined, fs: ecg ? fs : undefined };
+  return {
+    hr,
+    spo2,
+    rr,
+    etco2,
+    ecg: fs ? ecg : undefined,
+    fs: ecg ? fs : undefined,
+  };
 }
 
 /** Combines stored readings, newest first, into one set of current observations. */
@@ -106,6 +122,7 @@ export function currentObservations(
     hr?: number;
     spo2?: number;
     rr?: number;
+    etco2?: number;
     systolic?: number;
     diastolic?: number;
     tempC?: number;
@@ -114,7 +131,7 @@ export function currentObservations(
   }[],
   now: number,
 ) {
-  const out: Observations & { diastolic?: number; at?: string } = {};
+  const out: Observations & { diastolic?: number; etco2?: number; at?: string } = {};
   for (const r of rows) {
     const age = now - r.at.getTime();
     const limit = r.source === 'monitor' ? MONITOR_STALE_MS : MANUAL_STALE_MS;
@@ -123,6 +140,7 @@ export function currentObservations(
     out.hr ??= r.hr;
     out.spo2 ??= r.spo2;
     out.rr ??= r.rr;
+    out.etco2 ??= r.etco2;
     out.systolic ??= r.systolic;
     out.diastolic ??= r.diastolic;
     out.tempC ??= r.tempC;
@@ -143,6 +161,9 @@ export class PartnerTelemetryService {
   private readonly lastAlert = new Map<string, { level: string; at: number }>();
 
   constructor(
+    @InjectModel(PartnerMember.name)
+    private readonly memberModel: Model<PartnerMemberDocument>,
+    private readonly notifications: AppNotificationsService,
     @InjectModel(PartnerMonitor.name)
     private readonly monitorModel: Model<MonitorDocument>,
     @InjectModel(PartnerVital.name)
@@ -203,6 +224,7 @@ export class PartnerTelemetryService {
       hr: frame.hr,
       spo2: frame.spo2,
       rr: frame.rr,
+      etco2: frame.etco2,
     });
     state.samples = state.samples.filter((s) => now - s.at <= RECENT_MS);
     this.live.frame({
@@ -212,6 +234,7 @@ export class PartnerTelemetryService {
       ...(frame.hr !== undefined && { hr: frame.hr }),
       ...(frame.spo2 !== undefined && { spo2: frame.spo2 }),
       ...(frame.rr !== undefined && { rr: frame.rr }),
+      ...(frame.etco2 !== undefined && { etco2: frame.etco2 }),
       ...(frame.ecg && frame.fs && { ecg: frame.ecg, fs: frame.fs }),
     });
     if (now - state.savedAt >= SAVE_EVERY_MS) await this.saveMinute(state, now);
@@ -221,12 +244,23 @@ export class PartnerTelemetryService {
     state.savedAt = now;
     if (!state.admissionId) return;
     const lastMinute = state.samples.filter((s) => now - s.at <= SAVE_EVERY_MS);
-    const mid = (k: 'hr' | 'spo2' | 'rr') =>
+    const mid = (k: 'hr' | 'spo2' | 'rr' | 'etco2') =>
       round1(
         median(lastMinute.flatMap((s) => (s[k] === undefined ? [] : [s[k]]))),
       );
-    const [hr, spo2, rr] = [mid('hr'), mid('spo2'), mid('rr')];
-    if (hr === undefined && spo2 === undefined && rr === undefined) return;
+    const [hr, spo2, rr, etco2] = [
+      mid('hr'),
+      mid('spo2'),
+      mid('rr'),
+      mid('etco2'),
+    ];
+    if (
+      hr === undefined &&
+      spo2 === undefined &&
+      rr === undefined &&
+      etco2 === undefined
+    )
+      return;
     await this.vitalModel.create({
       providerId: state.providerId,
       admissionId: state.admissionId,
@@ -234,6 +268,7 @@ export class PartnerTelemetryService {
       hr,
       spo2,
       rr,
+      etco2,
       source: 'monitor',
     });
     void this.monitorModel
@@ -362,6 +397,57 @@ export class PartnerTelemetryService {
     return (await this.boardFor(actor.provider._id, [a]))[0];
   }
 
+  /** One tap on a patient's card: the doctor on duty is asked to come, and opens the case file. */
+  async escalate(actor: PartnerActor, id: string) {
+    const a = await this.loadAdmitted(actor, id);
+    const doctors = await this.memberModel
+      .find({
+        providerId: actor.provider._id,
+        role: StaffRole.DOCTOR,
+        status: MemberStatus.ACTIVE,
+      })
+      .exec();
+    const onDuty = doctors.filter((d) => d.onDuty);
+    const attending = doctors.filter((d) => a.attendingMemberId?.equals(d._id));
+    // The patient's own doctor if they're here, then their department, then anyone on duty.
+    const told = [
+      onDuty.filter((d) => attending.includes(d)),
+      onDuty.filter((d) => a.department && d.department === a.department),
+      onDuty,
+      attending,
+    ].find((list) => list.length);
+    if (!told)
+      throw new BadRequestException(
+        'No doctor is on duty in AYUVA. Please call one',
+      );
+    for (const d of told)
+      await this.notifications
+        .create(d.userId.toString(), {
+          trigger: 'partner_escalation',
+          category: 'general',
+          title: 'Please see this patient now',
+          message: `${a.wardName}, bed ${a.bedLabel}: ${actor.member.fullName} asks for an urgent review.`,
+          lockScreenText: 'Urgent review needed',
+          actionLabel: 'Open',
+          actionRoute: '/partner/wards',
+          actionParams: { admissionId: a.id as string },
+        })
+        .catch(() => undefined);
+    await this.audit.record({
+      actorId: actor.userId,
+      action: AuditAction.PARTNER_ADMISSION_UPDATE,
+      targetType: 'PartnerAdmission',
+      targetId: a.id as string,
+      metadata: {
+        providerId: actor.provider.id,
+        label: `${a.admissionNo}: doctor asked to review`,
+        doctors: told.map((d) => d.fullName),
+      },
+      ipAddress: actor.ip,
+    });
+    return { told: told.map((d) => d.fullName) };
+  }
+
   async history(actor: PartnerActor, id: string) {
     const a = await this.loadAny(actor, id);
     const rows = await this.vitalModel
@@ -378,6 +464,7 @@ export class PartnerTelemetryService {
       hr: r.hr ?? null,
       spo2: r.spo2 ?? null,
       rr: r.rr ?? null,
+      etco2: r.etco2 ?? null,
       systolic: r.systolic ?? null,
       diastolic: r.diastolic ?? null,
       tempC: r.tempC ?? null,
@@ -396,8 +483,15 @@ export class PartnerTelemetryService {
       })
       .sort({ wardName: 1, bedLabel: 1 })
       .exec();
+    const patients = await this.boardFor(actor.provider._id, admitted);
+    // Highest risk first; patients nobody has measured come before those who are well.
+    const risk = (p: (typeof patients)[number]) =>
+      p.warning
+        ? p.warning.news2.total + (p.warning.level === 'sepsis_screen' ? 20 : 0)
+        : 0.5;
+    patients.sort((x, y) => risk(y) - risk(x));
     return {
-      patients: await this.boardFor(actor.provider._id, admitted),
+      patients,
       note: EARLY_WARNING_NOTE,
     };
   }
@@ -454,6 +548,7 @@ export class PartnerTelemetryService {
           hr: obs.hr ?? null,
           spo2: obs.spo2 ?? null,
           rr: obs.rr ?? null,
+          etco2: obs.etco2 ?? null,
           systolic: obs.systolic ?? null,
           diastolic: obs.diastolic ?? null,
           tempC: obs.tempC ?? null,

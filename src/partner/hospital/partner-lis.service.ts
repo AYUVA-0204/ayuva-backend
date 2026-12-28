@@ -1,3 +1,4 @@
+import { tubesFor } from './lis-tests';
 import {
   BadRequestException,
   ConflictException,
@@ -39,6 +40,7 @@ import {
   overTarget,
 } from './lis-rules';
 import { dayKey, dayStart } from './clock';
+import { PartnerChargesService } from './partner-charges.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 const OPEN: LisStatus[] = [
@@ -91,6 +93,7 @@ export class PartnerLisService {
     private readonly admissionModel: Model<AdmissionDocument>,
     @InjectModel(ErVisit.name) private readonly erModel: Model<ErVisitDocument>,
     private readonly notifier: PartnerNotifierService,
+    private readonly charges: PartnerChargesService,
     private readonly audit: AuditLogService,
   ) {}
 
@@ -159,8 +162,15 @@ export class PartnerLisService {
     return this.toResponse(s, new Date());
   }
 
-  async request(actor: PartnerActor, dto: RequestLisDto) {
-    const patient = await this.patient(actor, dto);
+  async request(
+    actor: PartnerActor,
+    dto: RequestLisDto,
+    patientId?: Types.ObjectId,
+  ) {
+    const patient = {
+      ...(patientId && { patientId }),
+      ...(await this.patient(actor, dto)),
+    };
     let sample: LisSampleDocument | null = null;
     for (let attempt = 0; attempt < 5 && !sample; attempt++) {
       try {
@@ -191,11 +201,79 @@ export class PartnerLisService {
           throw err;
       }
     }
+    if (sample?.admissionId && sample.tests.length) {
+      await this.charges
+        .addLisCharges(actor, sample.admissionId, sample.tests, sample.accessionNo)
+        .catch(() => undefined);
+    }
     await this.record(actor, sample!, AuditAction.PARTNER_LIS_UPDATE, {
       change: 'requested',
       tests: sample!.tests.join(', '),
     });
     return this.toResponse(sample!, new Date());
+  }
+
+  /**
+   * A signed prescription's investigations become samples to collect. Tests
+   * already waiting for this patient aren't asked for twice.
+   */
+  async requestFor(
+    actor: PartnerActor,
+    rx: {
+      patientId: Types.ObjectId;
+      patientName: string;
+      investigations: string[];
+      diagnosis?: string;
+    },
+  ): Promise<string[]> {
+    const tubes = tubesFor(rx.investigations);
+    if (!tubes.length) return [];
+    const waiting = await this.waitingTests(actor, rx.patientId);
+    const stay = await this.admissionModel
+      .findOne({
+        providerId: actor.provider._id,
+        patientId: rx.patientId,
+        status: AdmissionStatus.ADMITTED,
+      })
+      .select('_id')
+      .lean()
+      .exec();
+    const out: string[] = [];
+    for (const t of tubes) {
+      const tests = t.tests.filter((x) => !waiting.has(x));
+      if (!tests.length) continue;
+      const s = await this.request(
+        actor,
+        {
+          ...t,
+          tests,
+          clinicalNotes: rx.diagnosis?.slice(0, 300),
+          ...(stay
+            ? { admissionId: stay._id.toString() }
+            : { patientName: rx.patientName }),
+        },
+        rx.patientId,
+      );
+      out.push(s.accessionNo);
+    }
+    return out;
+  }
+
+  /** Tests the lab already has an open request for. */
+  async waitingTests(
+    actor: PartnerActor,
+    patientId: Types.ObjectId,
+  ): Promise<Set<string>> {
+    const open = await this.sampleModel
+      .find({
+        providerId: actor.provider._id,
+        patientId,
+        status: { $in: VIEWS.open },
+      })
+      .select('tests')
+      .lean()
+      .exec();
+    return new Set(open.flatMap((s) => s.tests));
   }
 
   async collect(actor: PartnerActor, id: string, dto: LisBarcodeDto) {
@@ -340,6 +418,11 @@ export class PartnerLisService {
     this.move(s, 'cancelled');
     this.log(actor, s, LisStatus.CANCELLED, dto.reason);
     await s.save();
+    if (s.admissionId) {
+      await this.charges
+        .voidLisCharges(actor, s.admissionId, s.accessionNo)
+        .catch(() => undefined);
+    }
     await this.record(actor, s, AuditAction.PARTNER_LIS_UPDATE, {
       change: 'cancelled',
     });

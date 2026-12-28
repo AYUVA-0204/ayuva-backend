@@ -56,12 +56,45 @@ import {
   labelTypes,
 } from './sample-tracking';
 import { LabResult, LabResultDocument } from './schemas/lab-result.schema';
+import {
+  LabB2BAccount,
+  LabB2BAccountDocument,
+} from './schemas/b2b-account.schema';
 import { LabCatalogItemDocument } from './schemas/lab-catalog-item.schema';
 import { PartnerLabCatalogService } from './partner-lab-catalog.service';
+
+export function computeLabOrderTotals(
+  subtotal: number,
+  discountType?: 'amount' | 'percent',
+  discountValue = 0,
+  gstPct = 0,
+) {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const sub = round2(Math.max(0, subtotal));
+  const rawDisc = Math.max(0, discountValue || 0);
+  const disc =
+    discountType === 'percent'
+      ? round2((sub * Math.min(100, rawDisc)) / 100)
+      : round2(Math.min(sub, rawDisc));
+  const taxable = Math.max(0, round2(sub - disc));
+  const gstRate = Math.min(40, Math.max(0, gstPct || 0));
+  const gstAmount = round2((taxable * gstRate) / 100);
+  const total = round2(taxable + gstAmount);
+  return {
+    subtotal: sub,
+    discountType: discountType ?? (rawDisc > 0 ? 'amount' : undefined),
+    discountValue: rawDisc,
+    discountAmount: disc,
+    gstPct: gstRate,
+    gstAmount,
+    total,
+  };
+}
 import { PartnerLabInventoryService } from './partner-lab-inventory.service';
 import { PartnerColdChainService } from './partner-cold-chain.service';
 import {
   AdvanceLabOrderDto,
+  RecollectDto,
   CreateLabOrderDto,
   CriticalCalloutDto,
   LabOrdersQueryDto,
@@ -158,12 +191,45 @@ export class PartnerLabOrdersService {
     @InjectModel(AuditLog.name)
     private readonly auditModel: Model<AuditLogDocument>,
     private readonly live: LiveBus,
+    @InjectModel(LabB2BAccount.name)
+    private readonly b2bModel: Model<LabB2BAccountDocument>,
   ) {}
+
+  /**
+   * The B2B account an order is billed to: the one chosen at the desk, or for a
+   * referral, the account linked to the referring organisation.
+   */
+  private async b2bAccountFor(
+    actor: PartnerActor,
+    id?: string | null,
+    referringProviderId?: Types.ObjectId,
+  ) {
+    if (id) {
+      const a = await this.b2bModel
+        .findOne({ _id: id, providerId: actor.provider._id, active: true })
+        .exec();
+      if (!a) throw new BadRequestException('That B2B account is not active');
+      return a;
+    }
+    if (!referringProviderId) return null;
+    return this.b2bModel
+      .findOne({
+        providerId: actor.provider._id,
+        linkedProviderId: referringProviderId,
+        active: true,
+      })
+      .exec();
+  }
 
   async list(actor: PartnerActor, q: LabOrdersQueryDto) {
     const filter: Record<string, unknown> = { providerId: actor.provider._id };
     if (q.status === 'open') filter.status = { $in: OPEN };
     else if (q.status) filter.status = q.status;
+    if (q.payment === 'unpaid') {
+      filter['payment.status'] = 'unpaid';
+      filter.total = { $gt: 0 };
+      if (!q.status) filter.status = { $ne: LabOrderStatus.CANCELLED };
+    }
     if (q.patientId) filter.patientId = new Types.ObjectId(q.patientId);
     if (q.assigned === 'me') {
       filter.$or = [
@@ -244,6 +310,23 @@ export class PartnerLabOrdersService {
       : undefined;
     const now = new Date();
     const maxTat = Math.max(...items.map((i) => i.tatHours ?? 24), 0);
+    const subtotal = items.reduce((s, i) => s + i.price, 0);
+    const account = await this.b2bAccountFor(
+      actor,
+      dto.b2bAccountId,
+      origin?.referral.fromProviderId,
+    );
+    // A discount typed at the desk wins; otherwise the account's agreed rate.
+    const typedDiscount = dto.discountValue ?? dto.payment?.discountValue ?? 0;
+    const useAccountRate = !typedDiscount && !!account?.discountPct;
+    const pricing = computeLabOrderTotals(
+      subtotal,
+      useAccountRate
+        ? 'percent'
+        : (dto.discountType ?? dto.payment?.discountType),
+      useAccountRate ? account.discountPct : typedDiscount,
+      dto.gstPct ?? dto.payment?.gstPct ?? 0,
+    );
     const order = await this.orderModel.create({
       orderNo: await this.newOrderNo(now),
       providerId: actor.provider._id,
@@ -258,7 +341,7 @@ export class PartnerLabOrdersService {
         sampleType: i.sampleType,
         tatHours: i.tatHours,
       })),
-      total: items.reduce((s, i) => s + i.price, 0),
+      ...pricing,
       source: origin
         ? 'referral'
         : dto.appointmentId
@@ -267,6 +350,10 @@ export class PartnerLabOrdersService {
       appointmentId: dto.appointmentId
         ? new Types.ObjectId(dto.appointmentId)
         : undefined,
+      ...(account && {
+        b2bAccountId: account._id,
+        b2bAccountName: account.name,
+      }),
       ...(origin && {
         referralId: origin.referral._id,
         referringProviderId: origin.referral.fromProviderId,
@@ -367,6 +454,17 @@ export class PartnerLabOrdersService {
       }
       changes.collector = order.collectorName ?? null;
     }
+    if (dto.b2bAccountId !== undefined) {
+      if (dto.b2bAccountId === null) {
+        order.b2bAccountId = undefined;
+        order.b2bAccountName = undefined;
+      } else {
+        const a = await this.b2bAccountFor(actor, dto.b2bAccountId);
+        order.b2bAccountId = a!._id;
+        order.b2bAccountName = a!.name;
+      }
+      changes.b2bAccount = order.b2bAccountName ?? null;
+    }
     if (dto.priority) order.priority = changes.priority = dto.priority;
     if (
       dto.collectionType ||
@@ -395,7 +493,12 @@ export class PartnerLabOrdersService {
     if (dto.pacsUrl !== undefined)
       order.pacsUrl = changes.pacsUrl = dto.pacsUrl || undefined;
     if (dto.paymentStatus) {
+      if (order.payment?.receiptNo && dto.paymentStatus !== 'paid')
+        throw new BadRequestException(
+          'This order has a receipt. Refund it under Billing instead',
+        );
       order.payment = {
+        receiptNo: order.payment?.receiptNo,
         status: dto.paymentStatus,
         method: dto.paymentMethod ?? order.payment?.method,
         paidAt:
@@ -448,6 +551,70 @@ export class PartnerLabOrdersService {
     await order.save();
     await this.record(actor, order, { change: target });
     return this.toResponse(order);
+  }
+
+  /**
+   * One click from the Order Pipeline when a sample can't be used: the order
+   * goes back to "Ordered" for a new sample (results already typed stay as a
+   * draft), with the reason in its history and, if asked, a note in the
+   * patient's app that names no test.
+   */
+  async recollect(actor: PartnerActor, id: string, dto: RecollectDto) {
+    const order = await this.load(actor, id);
+    if (!OPEN.includes(order.status))
+      throw new BadRequestException('This order is closed');
+    const when = dto.scheduledAt ? new Date(dto.scheduledAt) : undefined;
+    if (when && when.getTime() < Date.now() - 60 * 60_000)
+      throw new BadRequestException('Choose a time that has not passed');
+    const reason = dto.reason.trim();
+    const now = new Date();
+    const current = this.plainCollection(order);
+    delete current.collectedAt;
+    order.sampleCollection = {
+      ...current,
+      ...(dto.collectionType && { type: dto.collectionType }),
+      scheduledAt: when,
+      // A home visit starts again from "assigned".
+      ...(current.visitStatus && {
+        visitStatus: undefined,
+        routeSeq: undefined,
+      }),
+    };
+    order.markModified('sampleCollection');
+    order.recollections = (order.recollections ?? 0) + 1;
+    order.status = LabOrderStatus.ORDERED;
+    order.statusHistory.push({
+      at: now,
+      status: LabOrderStatus.ORDERED,
+      byName: actor.member.fullName,
+      note: `Re-collection scheduled${when ? ` for ${when.toISOString()}` : ''}: ${reason}`,
+    });
+    await order.save();
+    let patientTold = false;
+    if (dto.notifyPatient)
+      patientTold = await this.notifications
+        .create(order.patientId.toString(), {
+          trigger: 'sample_recollection',
+          category: 'appointments',
+          title: 'A new sample is needed',
+          message: `${actor.provider.name} needs to take a new sample for your test${
+            when
+              ? ` on ${when.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}`
+              : '. They will contact you with a time'
+          }${order.sampleCollection.type === 'home' ? ' (home collection)' : ''}.`,
+          lockScreenText: 'Your lab sent you an update',
+          actionLabel: 'View',
+          actionRoute: '/tests',
+        })
+        .then(() => true)
+        .catch(() => false);
+    await this.record(actor, order, {
+      change: 'recollection',
+      reason,
+      ...(when && { scheduledAt: when.toISOString() }),
+    });
+    this.live.publish(actor.provider._id, 'lab');
+    return { ...this.toResponse(order), patientTold };
   }
 
   /**
@@ -1097,6 +1264,62 @@ export class PartnerLabOrdersService {
     return { added, skipped, order: this.toResponse(order) };
   }
 
+  /** Uploads or replaces a Referring Doctor's Rx (PDF or image) on a lab order. */
+  async attachRx(
+    actor: PartnerActor,
+    id: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    const order = await this.load(actor, id);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Choose a prescription PDF or image file');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new BadRequestException('Prescription file must be under 10 MB');
+    }
+    const buf = file.buffer;
+    let mime: string | null = null;
+    if (buf.subarray(0, 5).toString('latin1') === '%PDF-') mime = 'application/pdf';
+    else if (buf.length > 8 && buf.readUInt32BE(0) === 0x89504e47) mime = 'image/png';
+    else if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+      mime = 'image/jpeg';
+    else if (
+      buf.subarray(0, 4).toString('latin1') === 'RIFF' &&
+      buf.subarray(8, 12).toString('latin1') === 'WEBP'
+    )
+      mime = 'image/webp';
+    if (!mime) {
+      throw new BadRequestException('Only PDF, JPEG, PNG, or WEBP prescription files are supported');
+    }
+    const fileRef = await this.storage.upload(
+      buf,
+      file.originalname,
+      `lab-rx-${actor.provider.id}`,
+    );
+    order.referringRxRef = fileRef;
+    order.referringRxName = file.originalname;
+    order.referringRxMime = mime;
+    await order.save();
+    await this.record(actor, order, {
+      change: 'referring_rx_attached',
+      file: file.originalname,
+    });
+    return this.toResponse(order);
+  }
+
+  /** Reads the uploaded Referring Doctor's Rx for an order. */
+  async getRx(actor: PartnerActor, id: string) {
+    const order = await this.load(actor, id);
+    if (!order.referringRxRef) {
+      throw new NotFoundException('No referring prescription attached to this order');
+    }
+    return {
+      buffer: await this.storage.read(order.referringRxRef),
+      fileName: order.referringRxName ?? `Referring-Rx-${order.orderNo}`,
+      mimeType: order.referringRxMime ?? 'application/octet-stream',
+    };
+  }
+
   /** The centre itself, or the organisation that referred the patient, may open a study. */
   async readImaging(actor: PartnerActor, id: string, fileId: string) {
     if (!Types.ObjectId.isValid(id))
@@ -1211,6 +1434,7 @@ export class PartnerLabOrdersService {
       status: o.status,
       pacsUrl: o.pacsUrl ?? null,
       imaging: o.imaging.map((f) => imagingItem(f)),
+      createdAt: o.createdAt?.toISOString() ?? null,
     }));
   }
 
@@ -1384,8 +1608,25 @@ export class PartnerLabOrdersService {
         price: i.price,
         sampleType: i.sampleType ?? null,
         tatHours: i.tatHours,
+        outsourced: i.outsourced
+          ? {
+              labName: i.outsourced.labName,
+              reference: i.outsourced.reference ?? null,
+              sentAt: i.outsourced.sentAt.toISOString(),
+              sentByName: i.outsourced.sentByName,
+              receivedAt: i.outsourced.receivedAt?.toISOString() ?? null,
+              hasReport: !!i.outsourced.fileRef,
+            }
+          : null,
       })),
+      subtotal: o.subtotal ?? o.items.reduce((s, i) => s + i.price, 0),
+      discountType: o.discountType ?? null,
+      discountValue: o.discountValue ?? 0,
+      discountAmount: o.discountAmount ?? 0,
+      gstPct: o.gstPct ?? 0,
+      gstAmount: o.gstAmount ?? 0,
       total: o.total,
+      referringRxName: o.referringRxName ?? null,
       source: o.source,
       appointmentId: o.appointmentId?.toString() ?? null,
       referralId: o.referralId?.toString() ?? null,
@@ -1409,6 +1650,10 @@ export class PartnerLabOrdersService {
       dueAt: o.dueAt?.toISOString() ?? null,
       overdue: !!o.dueAt && OPEN.includes(o.status) && o.dueAt.getTime() < now,
       deliveredAt: o.deliveredAt?.toISOString() ?? null,
+      recollections: o.recollections ?? 0,
+      b2bAccount: o.b2bAccountId
+        ? { id: o.b2bAccountId.toString(), name: o.b2bAccountName ?? '' }
+        : null,
       vaultRecordId: o.vaultRecordId?.toString() ?? null,
       imaging: o.imaging.map((f) => imagingItem(f)),
       pacsUrl: o.pacsUrl ?? null,
@@ -1416,6 +1661,7 @@ export class PartnerLabOrdersService {
         status: o.payment?.status ?? 'unpaid',
         method: o.payment?.method ?? null,
         paidAt: o.payment?.paidAt?.toISOString() ?? null,
+        receiptNo: o.payment?.receiptNo ?? null,
       },
       notes: o.notes,
       history: o.statusHistory.map((h) => ({

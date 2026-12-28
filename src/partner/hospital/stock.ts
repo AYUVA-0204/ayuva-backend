@@ -9,6 +9,7 @@ export interface BatchLike {
   expiryDate?: Date | null;
   quantity: number;
   receivedAt: Date;
+  recalled?: boolean;
 }
 
 export interface BatchPick {
@@ -28,9 +29,9 @@ function startOfDay(d: Date): number {
   return s.getTime();
 }
 
-/** A batch can be issued while it has stock and hasn't passed its expiry date. */
+/** A batch can be issued while it has stock, isn't recalled and hasn't expired. */
 export function isUsable(b: BatchLike, today: Date): boolean {
-  if (b.quantity <= 0) return false;
+  if (b.quantity <= 0 || b.recalled) return false;
   return !b.expiryDate || b.expiryDate.getTime() >= startOfDay(today);
 }
 

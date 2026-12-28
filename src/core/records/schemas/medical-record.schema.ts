@@ -18,6 +18,9 @@ export enum MedicalRecordType {
   INSURANCE = 'insurance',
   VACCINATION = 'vaccination',
   CERTIFICATE = 'certificate',
+  // Pharmacy, lab, clinic and hospital bills, invoices and payment receipts.
+  // App versions from before this type list it in the vault as "Document".
+  BILL = 'bill',
 }
 
 /**
@@ -184,6 +187,7 @@ const FOLDER_TITLE: Record<MedicalRecordType, string> = {
   [MedicalRecordType.INSURANCE]: 'Insurance document',
   [MedicalRecordType.VACCINATION]: 'Vaccination record',
   [MedicalRecordType.CERTIFICATE]: 'Medical certificate',
+  [MedicalRecordType.BILL]: 'Bill / receipt',
 };
 
 /**

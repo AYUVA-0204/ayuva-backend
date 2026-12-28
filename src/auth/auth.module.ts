@@ -9,6 +9,8 @@ import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { ThrottlerModule } from '@nestjs/throttler';
+import type { Request } from 'express';
+import { clientIp } from '../common/request-context/client-ip';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { ConsentGuard } from './guards/consent.guard';
@@ -38,7 +40,12 @@ import { MailModule } from '../mail/mail.module';
   imports: [
     PassportModule,
     // Per-address limits for sign-in and public links; each route sets its own.
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    // Counted per caller (clientIp), not per proxy address in front of the API.
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 120 }],
+      getTracker: (req) =>
+        clientIp(req as Request) ?? (req as Request).ip ?? 'unknown',
+    }),
     AuditLogModule,
     MailModule,
     MongooseModule.forFeature([

@@ -81,6 +81,18 @@ export class AppNotificationsService {
     return this.list(userId);
   }
 
+  /** Read somewhere else, e.g. in the chat a notice was about. */
+  async markTriggersRead(userId: string, triggers: string[]): Promise<void> {
+    await this.notificationModel.updateMany(
+      {
+        userId: new Types.ObjectId(userId),
+        trigger: { $in: triggers },
+        read: false,
+      },
+      { read: true },
+    );
+  }
+
   async getPreferences(userId: string): Promise<NotificationPreferencesDto> {
     const user = await this.userModel
       .findById(userId)

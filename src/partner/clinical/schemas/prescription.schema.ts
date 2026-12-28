@@ -48,6 +48,8 @@ export const RxSafetyReviewSchema =
 
 @Schema({ _id: false })
 export class RxDispatchResult {
+  // Samples asked of the hospital's own lab.
+  @Prop() lab?: string;
   @Prop() pharmacy?: string;
   @Prop() sms?: string;
   @Prop() whatsapp?: string;
@@ -93,6 +95,17 @@ export class Prescription {
 
   @Prop()
   doctorTitle?: string;
+
+  // Copied from the prescriber's pad when signed (not part of the content hash).
+  @Prop()
+  doctorQualifications?: string;
+
+  @Prop()
+  doctorPadLine?: string;
+
+  // The signature image the prescriber had when signing; later uploads don't change it.
+  @Prop()
+  signatureRef?: string;
 
   @Prop({
     type: SchemaTypes.ObjectId,

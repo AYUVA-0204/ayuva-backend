@@ -19,6 +19,13 @@ export interface PulseEdge {
   status: NodeStatus;
 }
 
+export interface Channel {
+  /** Whether messages really leave the platform, as the sender itself reports. */
+  live: boolean;
+  /** What the service said, when the last message was turned down. */
+  lastError?: string | null;
+}
+
 export interface Measurements {
   api: {
     perMinute: number;
@@ -33,14 +40,18 @@ export interface Measurements {
   redis: { up: boolean | null; pingMs: number | null };
   sockets: { partner: number; admin: number };
   ai: { last5m: number; avgMs: number | null; flagged: number };
-  channels: { push: boolean; whatsapp: boolean; sms: boolean };
+  channels: { push: Channel; whatsapp: Channel; sms: Channel };
 }
 
 const CHANNEL_NOTE = 'log-only until credentials are set';
 
-export function apiStatus(api: Measurements['api']): NodeStatus {
+export function apiStatus(
+  api: Pick<Measurements['api'], 'errorRate' | 'p95Ms'> & {
+    loopLagMs?: number;
+  },
+): NodeStatus {
   if (api.errorRate >= 0.25) return 'down';
-  if (api.errorRate >= 0.05 || api.loopLagMs >= 200 || api.p95Ms >= 2000)
+  if (api.errorRate >= 0.05 || (api.loopLagMs ?? 0) >= 200 || api.p95Ms >= 2000)
     return 'degraded';
   return 'operational';
 }
@@ -64,14 +75,24 @@ export function buildPulse(m: Measurements): {
   nodes: PulseNode[];
   edges: PulseEdge[];
 } {
-  const channel = (key: string, name: string, on: boolean): PulseNode => ({
-    key,
-    name,
-    status: on ? 'operational' : 'not_configured',
-    headline: on ? 'Configured' : 'Log-only',
-    latencyMs: null,
-    metrics: { mode: on ? 'live' : CHANNEL_NOTE },
-  });
+  const channel = (key: string, name: string, c: Channel): PulseNode => {
+    const failing = c.live && !!c.lastError;
+    return {
+      key,
+      name,
+      status: failing ? 'degraded' : c.live ? 'operational' : 'not_configured',
+      headline: failing
+        ? 'Last send failed'
+        : c.live
+          ? 'Configured'
+          : 'Log-only',
+      latencyMs: null,
+      metrics: {
+        mode: c.live ? 'live' : CHANNEL_NOTE,
+        ...(failing && { lastError: c.lastError! }),
+      },
+    };
+  };
   const nodes: PulseNode[] = [
     {
       key: 'clients',

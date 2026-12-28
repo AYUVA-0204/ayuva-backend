@@ -57,6 +57,8 @@ export const OtPersonSchema = SchemaFactory.createForClass(OtPerson);
 export class OtTick {
   @Prop({ required: true }) at: Date;
   @Prop() byName?: string;
+  // Ticked by the blood bank when the bags were ready, not by hand.
+  @Prop() auto?: boolean;
 }
 export const OtTickSchema = SchemaFactory.createForClass(OtTick);
 
@@ -69,10 +71,29 @@ export class OtPreOp {
   @Prop({ type: OtTickSchema }) anaesthesiaCheck?: OtTick;
   @Prop({ type: OtTickSchema }) bloodArranged?: OtTick;
   @Prop({ type: OtTickSchema }) investigations?: OtTick;
+  @Prop({ type: OtTickSchema }) allergiesReviewed?: OtTick;
   @Prop({ type: OtTickSchema }) implantsReady?: OtTick;
   @Prop({ type: OtTickSchema }) antibiotic?: OtTick;
 }
 export const OtPreOpSchema = SchemaFactory.createForClass(OtPreOp);
+
+@Schema({ _id: false })
+export class OtConsumableEntry {
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'StockItem' })
+  itemId?: Types.ObjectId;
+  @Prop({ required: true }) name: string;
+  @Prop({ required: true }) quantity: number;
+  @Prop({ default: 'units' }) unit: string;
+  @Prop({ default: 0 }) unitPrice: number;
+  @Prop({ default: 0 }) taxPct: number;
+  @Prop({ default: 0 }) total: number;
+  @Prop({ default: false }) billed: boolean;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+  @Prop() note?: string;
+}
+export const OtConsumableEntrySchema =
+  SchemaFactory.createForClass(OtConsumableEntry);
 
 /** WHO Surgical Safety Checklist: Sign In, Time Out, Sign Out. */
 @Schema({ _id: false })
@@ -94,6 +115,16 @@ export class OtTimes {
   @Prop() recoveryOut?: Date;
 }
 export const OtTimesSchema = SchemaFactory.createForClass(OtTimes);
+
+@Schema({ _id: false })
+export class OtIntraOp {
+  @Prop({ default: 0 }) eblMl?: number;
+  @Prop({ default: 0 }) ivFluidMl?: number;
+  @Prop({ default: 0 }) urineOutputMl?: number;
+  @Prop({ type: OtTickSchema }) surgicalCount?: OtTick;
+  @Prop({ trim: true }) bloodUnitsNote?: string;
+}
+export const OtIntraOpSchema = SchemaFactory.createForClass(OtIntraOp);
 
 @Schema({ _id: false })
 export class OtPostOp {
@@ -118,6 +149,8 @@ export class OtStageEntry {
   @Prop({ required: true }) to: string;
   @Prop() byName?: string;
   @Prop() note?: string;
+  /** An emergency override: the checks still missing at Wheels In. The note is the clinical reason. */
+  @Prop({ type: [String], default: undefined }) overrode?: string[];
 }
 export const OtStageEntrySchema = SchemaFactory.createForClass(OtStageEntry);
 
@@ -144,6 +177,8 @@ export class OtCase {
   @Prop({ required: true, trim: true }) patientName: string;
   @Prop() age?: number;
   @Prop() gender?: string;
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'User' })
+  patientId?: Types.ObjectId;
   @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerAdmission' })
   admissionId?: Types.ObjectId;
   @Prop() admissionNo?: string;
@@ -172,7 +207,10 @@ export class OtCase {
   @Prop({ type: OtPreOpSchema, default: () => ({}) }) preOp: OtPreOp;
   @Prop({ type: OtSafetySchema, default: () => ({}) }) safety: OtSafety;
   @Prop({ type: OtTimesSchema, default: () => ({}) }) times: OtTimes;
+  @Prop({ type: OtIntraOpSchema, default: () => ({}) }) intraOp?: OtIntraOp;
   @Prop({ type: OtPostOpSchema }) postOp?: OtPostOp;
+  @Prop({ type: [OtConsumableEntrySchema], default: [] })
+  consumablesUsed: OtConsumableEntry[];
   @Prop({ type: [OtStageEntrySchema], default: [] }) stageLog: OtStageEntry[];
   @Prop() cancelReason?: string;
   @Prop() bookedByName?: string;

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
+import { refusal, serviceUse } from '../common/observability/service-use';
 
 type Attachment = { filename: string; content: Buffer };
 
@@ -63,12 +64,12 @@ export class MailService {
         });
         if (error) throw new Error(error.message);
       }
+      serviceUse.ok('email');
       this.logger.log(`Email sent to ${maskEmail(to)}: ${subject}`);
       return true;
     } catch (error) {
-      this.logger.error(
-        `Failed to send email to ${maskEmail(to)}: ${(error as Error).message}`,
-      );
+      const why = serviceUse.failed('email', (error as Error).message);
+      this.logger.error(`Failed to send email to ${maskEmail(to)}: ${why}`);
       return false;
     }
   }
@@ -108,7 +109,7 @@ export class MailService {
       }),
       signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) throw new Error(`SendGrid HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`SendGrid ${await refusal(res)}`);
   }
 
   async sendPasswordResetEmail(to: string, code: string): Promise<boolean> {
@@ -119,6 +120,22 @@ export class MailService {
       <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
       <p>This code expires in 1 hour.</p>
       <p>If you didn't request this, please ignore this email.</p>
+    `;
+    return this.sendMail(to, subject, html);
+  }
+
+  async sendWalletChargeOtp(
+    to: string,
+    code: string,
+    amount: number,
+    providerName: string,
+  ): Promise<boolean> {
+    const subject = `Confirm your ₹${amount} Ayuva Care Pay charge`;
+    const html = `
+      <p>${providerName} wants to charge <strong>₹${amount}</strong> to your Ayuva Medical Wallet.</p>
+      <p>Share this code with the billing desk to approve it:</p>
+      <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px;">${code}</p>
+      <p>This code expires in 10 minutes. If you didn't expect this charge, don't share it — it will simply expire.</p>
     `;
     return this.sendMail(to, subject, html);
   }

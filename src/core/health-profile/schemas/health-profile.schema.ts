@@ -35,6 +35,10 @@ export class HealthProfile {
   // Shown to first responders on the app's SOS screen. Unset until the patient says.
   @Prop()
   bloodGroup?: string;
+
+  // Which Emergency Card QR is valid (unset = the first). Making a new card raises it.
+  @Prop()
+  emergencyCard?: number;
 }
 
 export const HealthProfileSchema = SchemaFactory.createForClass(HealthProfile);

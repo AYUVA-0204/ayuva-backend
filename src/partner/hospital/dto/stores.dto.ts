@@ -1,3 +1,4 @@
+import { DeskPaymentMethod } from '../schemas/bill-payment.schema';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -19,6 +20,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { OptionalDepartment } from '../../departments/department.dto';
 import {
   CENTRAL_CATEGORIES,
   DRUG_SCHEDULES,
@@ -55,6 +57,16 @@ export class StockItemsQueryDto {
 }
 
 export class CreateStockItemDto {
+  @ApiPropertyOptional({ description: 'GST % included in the MRP' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(40)
+  taxPct?: number;
+  @ApiPropertyOptional({ description: 'Kept at 2–8 °C' })
+  @IsOptional()
+  @IsBoolean()
+  coldChain?: boolean;
   @ApiProperty({ example: 'Paracetamol 500 mg tablet' })
   @Transform(trim)
   @IsString()
@@ -128,6 +140,16 @@ export class CreateStockItemDto {
 }
 
 export class UpdateStockItemDto {
+  @ApiPropertyOptional({ description: 'GST % included in the MRP' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(40)
+  taxPct?: number;
+  @ApiPropertyOptional({ description: 'Kept at 2–8 °C' })
+  @IsOptional()
+  @IsBoolean()
+  coldChain?: boolean;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)
@@ -362,7 +384,54 @@ export class DispenseLineDto {
   notSupplied?: (typeof NOT_SUPPLIED_REASONS)[number];
 }
 
+const COUNTER_METHODS = [
+  DeskPaymentMethod.CASH,
+  DeskPaymentMethod.CARD,
+  DeskPaymentMethod.UPI,
+];
+
+export class DispenseBillDto {
+  @ApiProperty({
+    enum: ['counter', 'ward'],
+    description: 'Pay now, or add to the inpatient’s bill',
+  })
+  @IsIn(['counter', 'ward'])
+  to: 'counter' | 'ward';
+
+  @ApiPropertyOptional({ enum: COUNTER_METHODS })
+  @IsOptional()
+  @IsIn(COUNTER_METHODS)
+  method?: DeskPaymentMethod;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80)
+  reference?: string;
+}
+
 export class DispenseDto {
+  @ApiPropertyOptional({ type: DispenseBillDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DispenseBillDto)
+  bill?: DispenseBillDto;
+
+  @ApiPropertyOptional({
+    description: 'The ID seen for a Schedule H1 or X medicine',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80)
+  patientIdSeen?: string;
+
+  @ApiPropertyOptional({ description: 'Serious warnings were checked' })
+  @IsOptional()
+  @IsBoolean()
+  acknowledgeWarnings?: boolean;
+
   @ApiProperty({ type: [DispenseLineDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -377,6 +446,101 @@ export class DispenseDto {
   @IsString()
   @MaxLength(300)
   note?: string;
+}
+
+export class WalkInLineDto {
+  @ApiProperty() @IsMongoId() stockItemId: string;
+  @ApiProperty() @IsInt() @Min(1) @Max(100_000) quantity: number;
+}
+
+export class WalkInPharmacyDto {
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() patientId?: string;
+  @ApiProperty() @IsString() @MinLength(2) @MaxLength(120) patientName: string;
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() admissionId?: string;
+  @ApiProperty({ type: [WalkInLineDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(40)
+  @ValidateNested({ each: true })
+  @Type(() => WalkInLineDto)
+  lines: WalkInLineDto[];
+  @ApiProperty({ type: DispenseBillDto })
+  @ValidateNested()
+  @Type(() => DispenseBillDto)
+  bill: DispenseBillDto;
+  @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(300) note?: string;
+}
+
+export class ReturnLineDto {
+  @ApiProperty() @IsInt() @Min(0) @Max(99) rxIndex: number;
+  @ApiProperty() @IsInt() @Min(1) @Max(100_000) quantity: number;
+}
+
+export class ReturnDispenseDto {
+  @ApiProperty({ type: [ReturnLineDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ReturnLineDto)
+  lines: ReturnLineDto[];
+
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(3)
+  @MaxLength(200)
+  reason: string;
+
+  @ApiPropertyOptional({ enum: COUNTER_METHODS })
+  @IsOptional()
+  @IsIn(COUNTER_METHODS)
+  method?: DeskPaymentMethod;
+}
+
+export class RecallBatchDto {
+  @ApiProperty() @IsMongoId() batchId: string;
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(3)
+  @MaxLength(200)
+  reason: string;
+}
+
+export class RegisterQueryDto {
+  @ApiProperty({ example: '2026-12-01' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  from: string;
+  @ApiProperty({ example: '2026-12-31' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  to: string;
+}
+
+export class ImportRowDto {
+  @Transform(trim) @IsString() @MinLength(2) @MaxLength(120) name: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(40) strength?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(40) form?: string;
+  @IsOptional() @IsIn(DRUG_SCHEDULES) schedule?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(20) unit?: string;
+  @IsOptional() @IsNumber() @Min(0) @Max(40) taxPct?: number;
+  @Transform(trim) @IsString() @MinLength(1) @MaxLength(60) batchNo: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) expiryDate?: string;
+  @IsInt() @Min(1) @Max(1_000_000) quantity: number;
+  @IsOptional() @IsNumber() @Min(0) mrp?: number;
+  @IsOptional() @IsNumber() @Min(0) unitCost?: number;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(80) supplier?: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(60) invoiceNo?: string;
+}
+
+export class ImportStockDto {
+  @ApiProperty({ type: [ImportRowDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ImportRowDto)
+  rows: ImportRowDto[];
 }
 
 export class StockSearchQueryDto {
@@ -426,6 +590,13 @@ export class IssueStockDto {
   @MaxLength(80)
   patientName?: string;
 
+  @ApiPropertyOptional({
+    description: 'An inpatient it was used for: listed on their case file',
+  })
+  @IsOptional()
+  @IsMongoId()
+  admissionId?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)
@@ -453,12 +624,7 @@ export class CreateAssetDto {
   @IsOptional()
   @IsIn(ASSET_CATEGORIES)
   category?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)
@@ -533,12 +699,7 @@ export class UpdateAssetDto {
   @IsOptional()
   @IsIn(ASSET_CATEGORIES)
   category?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(80)
-  department?: string;
+  @OptionalDepartment() department?: string;
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trim)

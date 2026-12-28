@@ -41,6 +41,9 @@ interface Conn {
   expiryTimer?: NodeJS.Timeout;
   userId?: string;
   canLogs?: boolean;
+  canBookings?: boolean;
+  /** Opened for support chats or bookings only: no system graph. */
+  quiet?: boolean;
   /** The node whose logs this admin is tailing. */
   tail?: { node: string; match: RegExp };
 }
@@ -54,8 +57,10 @@ function rawText(data: RawData): string {
 
 /**
  * The Admin Panel's live connection: the system graph twice a second while
- * an admin has it open, and, for admins who run Operations, a live tail of
- * the (redacted) application log for the service they are investigating.
+ * an admin has it open; for admins who run Operations, word of each support
+ * chat that changes and a live tail of the (redacted) application log for the
+ * service they are investigating; and for those who look after appointments,
+ * word that a booking somewhere has changed.
  * The first message carries the access token, as on the partner socket.
  */
 @Injectable()
@@ -68,6 +73,7 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
   private readonly conns = new Set<Conn>();
   private ticker?: NodeJS.Timeout;
   private heartbeat?: NodeJS.Timeout;
+  private bookingsTimer?: NodeJS.Timeout;
   private offs: (() => void)[] = [];
 
   constructor(
@@ -90,6 +96,15 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
         for (const c of this.conns)
           if (c.userId) this.send(c, { t: 'exceptions', items, fresh });
       }),
+      // Which chat changed, no more: the desk re-reads it under its own permissions.
+      this.bus.onSupport((e) => {
+        for (const c of this.conns)
+          if (c.canLogs) this.send(c, { t: 'support', ...e });
+      }),
+      this.bus.onChange((e) => {
+        if (e.topics.includes('appointments') || e.topics.includes('lab'))
+          this.bookingsChanged();
+      }),
       this.bus.onSessionEnd((e) => {
         for (const c of this.conns)
           if (c.userId === e.userId)
@@ -104,6 +119,7 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
     this.offs.forEach((off) => off());
     if (this.ticker) clearInterval(this.ticker);
     if (this.heartbeat) clearInterval(this.heartbeat);
+    clearTimeout(this.bookingsTimer);
     for (const c of this.conns) c.ws.terminate();
     this.server.close();
   }
@@ -122,15 +138,21 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
   }
 
   private async onMessage(conn: Conn, data: RawData): Promise<void> {
-    let msg: { t?: unknown; token?: unknown; node?: unknown };
+    let msg: {
+      t?: unknown;
+      token?: unknown;
+      node?: unknown;
+      quiet?: unknown;
+    };
     try {
       msg = JSON.parse(rawText(data)) as typeof msg;
     } catch {
       return;
     }
-    if (msg.t === 'auth' && !conn.userId && typeof msg.token === 'string')
+    if (msg.t === 'auth' && !conn.userId && typeof msg.token === 'string') {
+      conn.quiet = msg.quiet === true;
       await this.authenticate(conn, msg.token);
-    else if (msg.t === 'logs' && conn.userId) this.setTail(conn, msg.node);
+    } else if (msg.t === 'logs' && conn.userId) this.setTail(conn, msg.node);
   }
 
   private async authenticate(conn: Conn, token: string): Promise<void> {
@@ -154,6 +176,7 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
       if (conn.authTimer) clearTimeout(conn.authTimer);
       conn.userId = payload.sub;
       conn.canLogs = canUseAdminModule(payload.perms ?? [], 'operations');
+      conn.canBookings = canUseAdminModule(payload.perms ?? [], 'appointments');
       if (payload.exp) {
         conn.expiryTimer = setTimeout(
           () => conn.ws.close(ADMIN_LIVE_CLOSE.UNAUTHORIZED, 'token expired'),
@@ -163,7 +186,7 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
       }
       this.send(conn, { t: 'ready', canLogs: conn.canLogs, everyMs: PULSE_MS });
       this.counted();
-      this.send(conn, { t: 'pulse', ...this.pulse.sample() });
+      if (!conn.quiet) this.send(conn, { t: 'pulse', ...this.pulse.sample() });
       void this.exceptions
         .current()
         .then((items) => this.send(conn, { t: 'exceptions', items, fresh: [] }))
@@ -171,6 +194,17 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
     } catch {
       conn.ws.close(ADMIN_LIVE_CLOSE.UNAUTHORIZED, 'unauthorized');
     }
+  }
+
+  /** Once a second at most, however many clinics are busy. The feed is then re-read. */
+  private bookingsChanged(): void {
+    if (this.bookingsTimer) return;
+    this.bookingsTimer = setTimeout(() => {
+      this.bookingsTimer = undefined;
+      for (const c of this.conns)
+        if (c.canBookings) this.send(c, { t: 'bookings' });
+    }, 1_000);
+    this.bookingsTimer.unref();
   }
 
   private setTail(conn: Conn, node: unknown): void {
@@ -199,8 +233,9 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
 
   /** Runs the graph while anyone is watching, stops it when nobody is. */
   private counted(): void {
-    const watching = [...this.conns].filter((c) => c.userId).length;
-    this.pulse.setAdminSockets(watching);
+    const signedIn = [...this.conns].filter((c) => c.userId);
+    this.pulse.setAdminSockets(signedIn.length);
+    const watching = signedIn.filter((c) => !c.quiet).length;
     if (watching && !this.ticker) {
       this.ticker = setInterval(() => this.tick(), PULSE_MS);
       this.ticker.unref();
@@ -216,6 +251,7 @@ export class AdminLiveGateway implements OnModuleInit, OnModuleDestroy {
       // A browser that falls behind skips frames rather than queueing them.
       if (
         c.userId &&
+        !c.quiet &&
         c.ws.readyState === WebSocket.OPEN &&
         c.ws.bufferedAmount < MAX_BUFFERED_BYTES
       )

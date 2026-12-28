@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { PartnerActor } from '../rbac/partner-perm.guard';
 import {
   AdmissionDocument,
@@ -13,6 +13,17 @@ import {
   LisStatus,
 } from './schemas/lis-sample.schema';
 import { ClaimStatus } from './schemas/insurance-claim.schema';
+import {
+  CaseEntryDocument,
+  PartnerCaseEntry,
+} from './schemas/case-file.schema';
+import { Dispense, DispenseDocument } from './schemas/dispense.schema';
+import {
+  Prescription,
+  PrescriptionDocument,
+  PrescriptionStatus,
+} from '../clinical/schemas/prescription.schema';
+import { PartnerChargesService } from './partner-charges.service';
 import { PartnerClaimsService } from './partner-claims.service';
 import { PartnerTelemetryService } from './partner-telemetry.service';
 import { READY_AT, dischargeReadiness } from './discharge-readiness';
@@ -36,8 +47,15 @@ export class PartnerDischargeReadinessService {
     private readonly admissionModel: Model<AdmissionDocument>,
     @InjectModel(LisSample.name)
     private readonly lisModel: Model<LisSampleDocument>,
+    @InjectModel(PartnerCaseEntry.name)
+    private readonly entryModel: Model<CaseEntryDocument>,
+    @InjectModel(Prescription.name)
+    private readonly rxModel: Model<PrescriptionDocument>,
+    @InjectModel(Dispense.name)
+    private readonly dispenseModel: Model<DispenseDocument>,
     private readonly telemetry: PartnerTelemetryService,
     private readonly claims: PartnerClaimsService,
+    private readonly charges: PartnerChargesService,
   ) {}
 
   async forProvider(actor: PartnerActor) {
@@ -47,23 +65,73 @@ export class PartnerDischargeReadinessService {
       .limit(1000)
       .exec();
     const ids = admitted.map((a) => a._id);
-    const [warnings, claims, pending] = await Promise.all([
-      this.telemetry.warningLevels(providerId, admitted),
-      this.claims.latestByAdmission(providerId, ids),
-      this.lisModel
-        .aggregate<{ _id: unknown; n: number }>([
-          {
-            $match: {
-              providerId,
-              admissionId: { $in: ids },
-              status: { $in: OPEN_LIS },
+    const patientIds = admitted
+      .map((a) => a.patientId)
+      .filter((id): id is Types.ObjectId => !!id);
+    const [warnings, claims, pending, rounds, rxList, balances] =
+      await Promise.all([
+        this.telemetry.warningLevels(providerId, admitted),
+        this.claims.latestByAdmission(providerId, ids),
+        this.lisModel
+          .aggregate<{ _id: unknown; n: number }>([
+            {
+              $match: {
+                providerId,
+                admissionId: { $in: ids },
+                status: { $in: OPEN_LIS },
+              },
             },
-          },
-          { $group: { _id: '$admissionId', n: { $sum: 1 } } },
-        ])
-        .exec(),
-    ]);
+            { $group: { _id: '$admissionId', n: { $sum: 1 } } },
+          ])
+          .exec(),
+        this.entryModel
+          .aggregate<{ _id: unknown; n: number }>([
+            {
+              $match: {
+                providerId,
+                admissionId: { $in: ids },
+                kind: 'round',
+                struckAt: { $exists: false },
+              },
+            },
+            { $group: { _id: '$admissionId', n: { $sum: 1 } } },
+          ])
+          .exec(),
+        patientIds.length
+          ? this.rxModel
+              .find({
+                providerId,
+                patientId: { $in: patientIds },
+                status: PrescriptionStatus.SIGNED,
+                dispatchTo: 'internal_pharmacy',
+              })
+              .select('patientId signedAt')
+              .exec()
+          : Promise.resolve([] as PrescriptionDocument[]),
+        this.charges.balances(
+          actor,
+          admitted.map((a) => a.id as string),
+        ),
+      ]);
+
+    const dispenses = rxList.length
+      ? await this.dispenseModel
+          .find({
+            providerId,
+            prescriptionId: { $in: rxList.map((r) => r._id) },
+          })
+          .select('prescriptionId')
+          .lean()
+          .exec()
+      : [];
+    const dispensedRxIds = new Set(
+      dispenses
+        .map((d) => d.prescriptionId?.toString())
+        .filter((x): x is string => !!x),
+    );
+
     const pendingBy = new Map(pending.map((p) => [String(p._id), p.n]));
+    const roundsBy = new Map(rounds.map((r) => [String(r._id), r.n]));
     const now = new Date();
     return {
       readyAt: READY_AT,
@@ -84,7 +152,68 @@ export class PartnerDischargeReadinessService {
                 ? 'rejected'
                 : 'pending',
         });
-        return { admissionId: a.id, bedId: a.bedId.toString(), ...r };
+        const doctorSummaryDone =
+          (roundsBy.get(a.id) ?? 0) > 0 ||
+          (a.homeMedicines?.length ?? 0) > 0 ||
+          !!a.dischargeNote?.trim();
+        const openRx = a.patientId
+          ? rxList.filter(
+              (rx) =>
+                rx.patientId.equals(a.patientId!) &&
+                (rx.signedAt ?? new Date(0)) >= a.admittedAt &&
+                !dispensedRxIds.has(rx.id),
+            ).length
+          : 0;
+        const pharmacySettledDone = openRx === 0;
+        const insuranceClearedDone = !c || c.cleared;
+        const bal = balances.get(a.id);
+        const approvedIns = c?.cleared
+          ? (c.amountSettled ?? c.amountApproved ?? 0)
+          : 0;
+        const patientDue = Math.max(0, (bal?.balance ?? 0) - approvedIns);
+        const coPayPaidDone = patientDue <= 0;
+
+        return {
+          admissionId: a.id,
+          bedId: a.bedId.toString(),
+          ...r,
+          steps: [
+            {
+              key: 'doctor_summary',
+              label: 'Doctor Summary',
+              done: doctorSummaryDone,
+              detail: doctorSummaryDone
+                ? 'Ward notes / summary ready'
+                : 'Add ward round or summary note',
+            },
+            {
+              key: 'pharmacy_settled',
+              label: 'Pharmacy Settled',
+              done: pharmacySettledDone,
+              detail: pharmacySettledDone
+                ? 'All ward Rx settled'
+                : `${openRx} pending E-Rx in pharmacy`,
+            },
+            {
+              key: 'insurance_cleared',
+              label: 'Insurance Cleared',
+              done: insuranceClearedDone,
+              detail: !c
+                ? 'Self-pay (no claim)'
+                : c.cleared
+                  ? 'Insurer cleared'
+                  : 'Awaiting insurer clearance',
+            },
+            {
+              key: 'copay_paid',
+              label: 'Final Co-Pay Paid',
+              done: coPayPaidDone,
+              detail: coPayPaidDone
+                ? 'Zero patient balance'
+                : `₹${patientDue.toLocaleString('en-IN')} due`,
+            },
+          ],
+        };
       }),
     };
   }

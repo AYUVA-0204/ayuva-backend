@@ -207,7 +207,15 @@ export class PartnerRecordsService {
         assignedMemberId: a.assignedMemberId?.toString() ?? null,
         assignedName: a.assignedName ?? null,
         department: a.department ?? null,
+        reason: a.reason ?? null,
         arrivedAt: a.arrivedAt?.toISOString() ?? null,
+        visitType: a.visitType ?? null,
+        walkIn: !!a.walkIn,
+        consultMode: a.consultMode ?? 'in_person',
+        fee: a.fee ?? null,
+        tokenNo: a.tokenNo ?? null,
+        vitalsAt: a.vitalsAt?.toISOString() ?? null,
+        triagePriority: a.triagePriority ?? 'normal',
         preVisit: preVisit.has(a.id),
       };
     });

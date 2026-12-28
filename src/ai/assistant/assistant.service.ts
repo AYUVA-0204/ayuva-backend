@@ -9,6 +9,7 @@ import { AiService } from '../ai-interaction-log/schemas/ai-interaction-log.sche
 import { ClaudeService } from '../claude/claude.service';
 import { AiSource } from '../common/ai-source.enum';
 import { AI_DISCLAIMER } from '../common/ai-disclaimer.constant';
+import { User, UserDocument } from '../../core/users/schemas/user.schema';
 import {
   AiSurfaceConfig,
   type AiSurfaceConfigDocument,
@@ -23,6 +24,16 @@ import {
   resolveSuggestedActions,
   resolveToneInstruction,
 } from './app-knowledge';
+import { regionOf } from '../../common/utils/region';
+import {
+  dangerIn,
+  detectHandoff,
+  emergencyLead,
+  handoffReply,
+  isHowTo,
+  WHERE_SUPPORT_IS,
+  type Handoff,
+} from '../../support/support-rules';
 
 // Purely clinical/prescriptive phrases that must always be safely redirected
 // unless paired with an explicit Ayuva app-operation question.
@@ -57,6 +68,9 @@ export interface AssistantContextOptions {
 
 export interface AssistantChatResult extends ChatResponseDto {
   suggestedActions: ChatSuggestedActionDto[];
+  /** Set when this needs a person from AYUVA's support team. */
+  /** `reply` is for apps that open the live chat themselves. */
+  handoff?: Handoff & { reply: string };
 }
 
 export interface AgentProfileResponse {
@@ -86,6 +100,9 @@ export class AssistantService {
     @Optional()
     @InjectModel(AiSurfaceConfig.name)
     private readonly surfaceModel?: Model<AiSurfaceConfigDocument>,
+    @Optional()
+    @InjectModel(User.name)
+    private readonly users?: Model<UserDocument>,
   ) {}
 
   invalidateConfigCache() {
@@ -181,8 +198,18 @@ export class AssistantService {
     ctx: AssistantContextOptions = {},
   ): Promise<AssistantChatResult> {
     const startedAt = Date.now();
-    const cfg = await this.getLiveSurfaceConfig();
-    const response = await this.runCompletion(dto.message, ctx, cfg ?? undefined);
+    // Asking for a person, or a document or bill problem no guide to the app can fix.
+    const handoff = detectHandoff(
+      dto.message,
+      await this.aiInteractionLogService.lastQuestion(userId),
+    );
+    const danger = dangerIn(dto.message);
+    const region = danger ? await this.regionOf(userId) : null;
+    const response = handoff
+      ? this.handOver(handoff, region)
+      : danger
+        ? await this.emergency(dto.message, ctx, region)
+        : await this.answer(dto.message, ctx);
 
     await this.aiInteractionLogService.record({
       userId,
@@ -195,6 +222,79 @@ export class AssistantService {
     });
 
     return response;
+  }
+
+  private async answer(message: string, ctx: AssistantContextOptions) {
+    return this.runCompletion(
+      message,
+      ctx,
+      (await this.getLiveSurfaceConfig()) ?? undefined,
+    );
+  }
+
+  /** Whom to call depends on where they are. */
+  private async regionOf(userId: string): Promise<string | null> {
+    const user = await this.users
+      ?.findById(userId)
+      .select('country phone timezone')
+      .lean()
+      .exec()
+      .catch(() => null);
+    return user ? regionOf(user) : null;
+  }
+
+  /** Call for help first, in fixed words and never an AI model's. */
+  private async emergency(
+    message: string,
+    ctx: AssistantContextOptions,
+    region: string | null,
+  ): Promise<AssistantChatResult> {
+    // "How do I upload my father's heart attack reports?" still gets its answer.
+    const answer =
+      isHowTo(message) && hasAppHelpIntent(message)
+        ? await this.answer(message, ctx)
+        : null;
+    return {
+      scope: AssistantResponseScope.ORGANIZATIONAL,
+      source: AiSource.MOCK,
+      disclaimer: AI_DISCLAIMER,
+      ...answer,
+      reply: `${emergencyLead(region)} ${answer?.reply ?? 'I’m a guide to this app, so I can’t help in an emergency myself.'}`,
+      suggestedActions: [
+        {
+          id: 'open_sos',
+          label: 'Open Emergency SOS',
+          icon: 'sos',
+          route: '/sos',
+          consequential: false,
+        },
+        ...(answer?.suggestedActions ?? []),
+      ],
+    };
+  }
+
+  /** The reply stands on its own for apps that can't open a live chat yet. */
+  private handOver(
+    handoff: Handoff,
+    region: string | null,
+  ): AssistantChatResult {
+    const words = handoffReply(handoff, region);
+    return {
+      reply: `${words} ${WHERE_SUPPORT_IS}`,
+      scope: AssistantResponseScope.ORGANIZATIONAL,
+      source: AiSource.MOCK,
+      disclaimer: AI_DISCLAIMER,
+      suggestedActions: [
+        {
+          id: 'open_support',
+          label: 'Open Help & Support',
+          icon: 'support-agent',
+          route: '/support',
+          consequential: false,
+        },
+      ],
+      handoff: { ...handoff, reply: words },
+    };
   }
 
   private async runCompletion(

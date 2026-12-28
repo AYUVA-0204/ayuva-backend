@@ -27,9 +27,11 @@ import {
   DisposeErDto,
   ErBoardQueryDto,
   RegisterErDto,
+  ErCardDto,
   TriageDto,
   UpdateErPatientDto,
 } from './dto/er.dto';
+import { PartnerErCardService } from './partner-er-card.service';
 
 /** Emergency & ER Triage (hospitals). */
 @ApiTags('Partner - Emergency')
@@ -38,7 +40,10 @@ import {
 @Roles(UserRole.PARTNER)
 @Controller('partner/er')
 export class PartnerErController {
-  constructor(private readonly er: PartnerErService) {}
+  constructor(
+    private readonly er: PartnerErService,
+    private readonly cards: PartnerErCardService,
+  ) {}
 
   @Get()
   @RequirePerm(Perm.ER_VIEW)
@@ -64,6 +69,14 @@ export class PartnerErController {
   })
   register(@PartnerCtx() a: PartnerActor, @Body() dto: RegisterErDto) {
     return this.er.register(a, dto);
+  }
+
+  @Post('card')
+  @HttpCode(200)
+  @RequirePerm(Perm.ER_MANAGE)
+  @ApiOperation({ summary: 'Open a patient’s Emergency Card from its QR' })
+  card(@PartnerCtx() a: PartnerActor, @Body() dto: ErCardDto) {
+    return this.cards.scan(a, dto.code);
   }
 
   @Patch(':id')

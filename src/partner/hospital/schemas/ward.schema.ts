@@ -85,6 +85,11 @@ export class Ward {
   // Floor plan width, set when someone arranges the beds.
   @Prop() layoutCols?: number;
 
+  // Charged per day to whoever occupies a bed here. Unset: bed days are added
+  // by hand from the price list.
+  @Prop({ min: 0 }) dailyRate?: number;
+  @Prop({ min: 0, max: 40 }) bedTaxPct?: number;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

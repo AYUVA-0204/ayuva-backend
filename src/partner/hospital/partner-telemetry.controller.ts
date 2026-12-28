@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -58,6 +59,14 @@ export class PartnerTelemetryController {
     @Body() dto: RecordVitalsDto,
   ) {
     return this.telemetry.recordVitals(a, id, dto);
+  }
+
+  @Post('admissions/:id/escalate')
+  @HttpCode(200)
+  @RequirePerm(Perm.TELEMETRY_RECORD)
+  @ApiOperation({ summary: 'Ask the doctor on duty to see this patient now' })
+  escalate(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.telemetry.escalate(a, id);
   }
 
   @Get('monitors')
