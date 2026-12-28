@@ -273,7 +273,13 @@ export class AdminBookingsService {
         .lean()
         .exec(),
       this.userModel
-        .find({ _id: { $in: list.map((a) => a.patientId) } })
+        .find({
+          _id: {
+            $in: list
+              .map((a) => a.patientId)
+              .filter((id): id is Types.ObjectId => Boolean(id)),
+          },
+        })
         .select('fullName')
         .lean()
         .exec(),
@@ -296,7 +302,11 @@ export class AdminBookingsService {
         source: a.walkIn
           ? 'walk_in'
           : (a.source ?? (a.visitType || a.followUpOfId ? 'desk' : null)),
-        patient: shortName(nameById.get(a.patientId.toString())),
+        patient: shortName(
+          a.patientId
+            ? nameById.get(a.patientId.toString())
+            : a.manualPatient?.name,
+        ),
         place,
         doctor: a.assignedName ?? null,
         department: a.department ?? null,

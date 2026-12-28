@@ -122,9 +122,9 @@ export class Appointment {
   @Prop()
   assignedName?: string;
 
-  // Booked at the desk: a first consultation, or the free review soon after one.
-  @Prop({ type: String, enum: ['new', 'follow_up'] })
-  visitType?: 'new' | 'follow_up';
+  // Booked at the desk: 'new' | 'follow_up'; app bookings may carry dynamic visit-type labels.
+  @Prop({ type: String })
+  visitType?: string;
 
   // Came without a booking.
   @Prop()
@@ -168,9 +168,6 @@ export class Appointment {
 
   @Prop()
   itemTitle?: string;
-
-  @Prop()
-  visitType?: string;
 
   @Prop()
   address?: string;

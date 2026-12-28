@@ -11,6 +11,10 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
   let slotModel: any;
   let memberModel: any;
   let referralModel: any;
+  let counterModel: any;
+  let labOrderModel: any;
+  let labCatalogModel: any;
+  let userModel: any;
   let patients: any;
   let context: any;
   let records: any;
@@ -19,6 +23,12 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
   let audit: any;
   let sharing: any;
   let live: any;
+  let online: any;
+
+  const futureDateStr = new Date(Date.now() + 7 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const futureDate = new Date(`${futureDateStr}T00:00:00.000Z`);
 
   const mockProviderId = new Types.ObjectId();
   const mockUserId = new Types.ObjectId().toString();
@@ -49,6 +59,19 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
     referralModel = {
       findOne: jest.fn(),
     };
+    counterModel = {
+      findOneAndUpdate: jest.fn(),
+    };
+    labOrderModel = {
+      findOne: jest.fn(),
+      create: jest.fn(),
+    };
+    labCatalogModel = {
+      find: jest.fn(),
+    };
+    userModel = {
+      findById: jest.fn(),
+    };
     patients = {
       assertLinked: jest.fn(),
     };
@@ -78,12 +101,19 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       slotOpened: jest.fn(),
       toPatient: jest.fn(),
     };
+    online = {
+      visitDeclined: jest.fn().mockResolvedValue(undefined),
+    };
 
     service = new PartnerAppointmentsService(
       appointmentModel,
       slotModel,
       memberModel,
       referralModel,
+      counterModel,
+      labOrderModel,
+      labCatalogModel,
+      userModel,
       patients,
       context,
       records,
@@ -92,6 +122,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       audit,
       sharing,
       live,
+      online,
     );
   });
 
@@ -100,7 +131,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       await expect(
         service.createManual(mockActor, {
           patient: { name: '  ' },
-          date: '2026-11-25',
+          date: futureDateStr,
           time: '11:00',
         }),
       ).rejects.toThrow(BadRequestException);
@@ -111,7 +142,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       const mockSlot = {
         _id: mockSlotId,
         id: mockSlotId.toString(),
-        date: new Date('2026-11-25T00:00:00.000Z'),
+        date: futureDate,
         time: '11:00',
         durationMin: 15,
         status: AppointmentSlotStatus.BOOKED,
@@ -135,7 +166,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
           id: createdAppt.id,
           patientName: 'Ramesh Kumar',
           isManual: true,
-          date: '2026-11-25',
+          date: futureDateStr,
           time: '11:00',
         },
       ]);
@@ -163,7 +194,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       const mockCreatedSlot = {
         _id: mockSlotId,
         id: mockSlotId.toString(),
-        date: new Date('2026-11-25T00:00:00.000Z'),
+        date: futureDate,
         time: '14:30',
         durationMin: 30,
         status: AppointmentSlotStatus.BOOKED,
@@ -188,14 +219,14 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
           id: createdAppt.id,
           patientName: 'Sita Devi',
           isManual: true,
-          date: '2026-11-25',
+          date: futureDateStr,
           time: '14:30',
         },
       ]);
 
       const result = await service.createManual(mockActor, {
         patient: { name: 'Sita Devi', phone: '+919876500000', notes: 'Walk-in fever' },
-        date: '2026-11-25',
+        date: futureDateStr,
         time: '14:30',
         durationMin: 30,
       });
@@ -224,7 +255,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       const mockSlot = {
         _id: mockSlotId,
         id: mockSlotId.toString(),
-        date: new Date('2026-11-25T00:00:00.000Z'),
+        date: futureDate,
         time: '11:00',
         durationMin: 15,
         status: AppointmentSlotStatus.BOOKED,

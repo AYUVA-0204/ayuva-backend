@@ -118,7 +118,7 @@ export class PartnerVisitsService {
       })),
       bookedToday: patient
         ? confirmed
-            .filter(({ a }) => a.patientId.equals(patient._id))
+            .filter(({ a }) => a.patientId?.equals(patient._id))
             .map(({ a, slot }) => ({
               id: a.id as string,
               time: slot.time,
@@ -188,7 +188,7 @@ export class PartnerVisitsService {
     if (walkIn) {
       const here = (await this.onDay(actor, slotNow(now).date)).find(
         ({ a }) =>
-          a.patientId.equals(patient._id) &&
+          a.patientId?.equals(patient._id) &&
           a.status === AppointmentStatus.CONFIRMED &&
           a.arrivedAt,
       );
@@ -329,6 +329,11 @@ export class PartnerVisitsService {
       throw new BadRequestException('Enter at least one reading');
     if (!!dto.systolic !== !!dto.diastolic)
       throw new BadRequestException('Enter both blood pressure numbers');
+    if (!a.patientId) {
+      throw new BadRequestException(
+        'Vitals require a linked AYUVA patient account',
+      );
+    }
     const patientId = a.patientId.toString();
     const added = (newAllergies ?? []).map((s) => s.trim()).filter(Boolean);
     if ((added.length || noKnownAllergies) && !this.readsRecord(actor))
@@ -407,6 +412,11 @@ export class PartnerVisitsService {
 
   /** Who the visit is for and what was measured. Allergies are for the clinical roles only. */
   private async printDetails(actor: PartnerActor, a: AppointmentDocument) {
+    if (!a.patientId) {
+      throw new BadRequestException(
+        'This document requires a linked AYUVA patient account',
+      );
+    }
     const patientId = a.patientId.toString();
     const patient = await this.patients.assertLinked(actor, patientId);
     const [v, desk, alerts] = await Promise.all([
@@ -454,6 +464,11 @@ export class PartnerVisitsService {
   /** OPD Token & Walk-In Registration Slip (A4 PDF with letterhead). */
   async tokenSlipPdf(actor: PartnerActor, id: string) {
     const { appointment: a } = await this.appointments.load(actor.userId, id);
+    if (!a.patientId) {
+      throw new BadRequestException(
+        'Token slip requires a linked AYUVA patient account',
+      );
+    }
     const [patient, slot, desk] = await Promise.all([
       this.patients.assertLinked(actor, a.patientId.toString()),
       this.slotModel.findById(a.slotId).lean().exec(),
@@ -494,7 +509,7 @@ export class PartnerVisitsService {
     patientId: Types.ObjectId | undefined,
   ) {
     const { appointment: a } = await this.appointments.load(actor.userId, id);
-    if (!patientId || !a.patientId.equals(patientId))
+    if (!patientId || !a.patientId?.equals(patientId))
       throw new BadRequestException('That visit belongs to another patient');
     return a;
   }
@@ -661,6 +676,11 @@ export class PartnerVisitsService {
     if (a.paymentStatus === 'paid')
       throw new BadRequestException('This visit is already paid');
     if (!a.fee) return;
+    if (!a.patientId) {
+      throw new BadRequestException(
+        'Payments require a linked AYUVA patient account',
+      );
+    }
     const receipt = await this.receipts.create(actor, {
       patientId: a.patientId.toString(),
       memberId: a.assignedMemberId?.toString(),

@@ -211,7 +211,7 @@ export class PartnerBillPaymentsService {
       .findOne({ _id: appointmentId, providerId: actor.provider._id })
       .exec();
     if (!visit) throw new NotFoundException('Visit not found');
-    if (!patientId || !visit.patientId.equals(patientId))
+    if (!patientId || !visit.patientId?.equals(patientId))
       throw new BadRequestException('That visit is for another patient');
     if (visit.paymentStatus === 'paid')
       throw new BadRequestException('This visit is already paid');
