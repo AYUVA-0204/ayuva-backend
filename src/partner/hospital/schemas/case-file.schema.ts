@@ -109,7 +109,8 @@ export type ConsentDocument = HydratedDocument<PartnerConsent>;
 
 /**
  * An informed consent asked for during a stay. Signed on the ward's tablet or
- * approved in the patient's app; the wording is kept as it was shown.
+ * approved in the patient's app; the wording is kept as it was shown. A
+ * surgical consent belongs to its theatre case, and is signed by the surgeon too.
  */
 @Schema({ timestamps: true, collection: 'partner_consents' })
 export class PartnerConsent {
@@ -117,14 +118,13 @@ export class PartnerConsent {
   providerId: Types.ObjectId;
   @Prop({ required: true }) providerName: string;
 
-  @Prop({
-    type: SchemaTypes.ObjectId,
-    ref: 'PartnerAdmission',
-    required: true,
-    index: true,
-  })
-  admissionId: Types.ObjectId;
-  @Prop({ required: true }) admissionNo: string;
+  // Always there on a ward form; missing on a day-care operation.
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerAdmission', index: true })
+  admissionId?: Types.ObjectId;
+  @Prop() admissionNo?: string;
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'OtCase' })
+  otCaseId?: Types.ObjectId;
+  @Prop() otCaseNo?: string;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User', index: true, sparse: true })
   patientId?: Types.ObjectId;
@@ -135,6 +135,8 @@ export class PartnerConsent {
   // The exact wording shown to the signer.
   @Prop({ type: [String], required: true }) paragraphs: string[];
   @Prop({ trim: true }) procedure?: string;
+  // The risks the surgeon went through, as listed on the sheet.
+  @Prop({ type: [String], default: undefined }) risks?: string[];
 
   @Prop({ type: String, enum: ['tablet', 'app'], required: true })
   method: 'tablet' | 'app';
@@ -150,6 +152,8 @@ export class PartnerConsent {
   @Prop() relationship?: string;
   @Prop() witnessName?: string;
   @Prop() signatureRef?: string;
+  @Prop() surgeonName?: string;
+  @Prop() surgeonSignatureRef?: string;
   @Prop() decidedAt?: Date;
 
   @Prop({ required: true }) requestedAt: Date;

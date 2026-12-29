@@ -147,7 +147,70 @@ interface OtCaseExtra {
   } | null;
   imagingOrderId?: string | null;
   blood?: CaseBlood[];
+  /** The forms and charts, on a single case only: the schedule doesn't need them. */
+  charts?: ReturnType<typeof charts>;
 }
+
+/** What was signed and charted on a case, for someone holding these permissions. */
+const charts = (c: OtCaseDocument, permissions: Perm[] = []) => {
+  const pac = permissions.includes(Perm.OT_MANAGE) ? c.pacs?.at(-1) : undefined;
+  const m = c.siteMark;
+  return {
+    siteMark: m
+      ? {
+          template: m.template,
+          marks: m.marks,
+          side: m.side,
+          note: m.note ?? null,
+          markedByName: m.markedByName,
+          at: m.at.toISOString(),
+        }
+      : null,
+    pac: pac
+      ? {
+          asa: pac.asa,
+          mallampati: pac.mallampati,
+          npoVerified: pac.npoVerified,
+          allergies: pac.allergies,
+          fitness: pac.fitness,
+          notes: pac.notes ?? null,
+          anaesthetistName: pac.anaesthetistName,
+          at: pac.at.toISOString(),
+        }
+      : null,
+    antibiotics: (c.antibiotics ?? []).map((d) => ({
+      id: d._id.toString(),
+      name: d.name,
+      dose: d.dose ?? null,
+      at: d.at.toISOString(),
+      redoseHours: d.redoseHours ?? null,
+      byName: d.byName ?? null,
+    })),
+    // Newest first.
+    vitals: (permissions.includes(Perm.TELEMETRY_VIEW) ? (c.vitals ?? []) : [])
+      .slice(-20)
+      .reverse()
+      .map((v) => ({
+        hr: v.hr ?? null,
+        systolic: v.systolic ?? null,
+        diastolic: v.diastolic ?? null,
+        spo2: v.spo2 ?? null,
+        etco2: v.etco2 ?? null,
+        rr: v.rr ?? null,
+        tempC: v.tempC ?? null,
+        at: v.at.toISOString(),
+        byName: v.byName ?? null,
+      })),
+  };
+};
+
+/** Who the case is for: their record or stay, or the typed name when there is neither. */
+const personKey = (c: OtCaseDocument) =>
+  c.patientId?.toString() ?? c.admissionId?.toString() ?? c.patientName;
+
+/** What a signed consent and a site mark are for. */
+const operationKey = (c: OtCaseDocument) =>
+  JSON.stringify([c.procedure, c.side, c.patientName, personKey(c)]);
 
 const hhmm = (d: Date) => {
   const m = wallClock(d).minutes;
@@ -326,9 +389,12 @@ export class PartnerOtService {
   }
 
   async get(actor: PartnerActor, id: string) {
-    const c = await this.load(actor, id);
-    const extra = await this.caseContext(actor, c);
-    return this.toResponse(c, extra);
+    return this.view(actor, await this.load(actor, id));
+  }
+
+  /** One case with everything its screens show. */
+  async view(actor: PartnerActor, c: OtCaseDocument) {
+    return this.toResponse(c, await this.caseContext(actor, c));
   }
 
   async setDoctorShift(
@@ -644,6 +710,8 @@ export class PartnerOtService {
       c._id,
       !!dto.allowOffRoster,
     );
+    const was = operationKey(c);
+    const person = personKey(c);
     if (
       dto.patientName ||
       dto.admissionId ||
@@ -676,6 +744,21 @@ export class PartnerOtService {
       if (dto[k] !== undefined) c.set(k, dto[k] || undefined);
     if (dto.assistants)
       c.assistants = dto.assistants.filter(Boolean).map((name) => ({ name }));
+    // Consent and the skin mark are for one operation on one person.
+    const resign = operationKey(c) !== was;
+    if (resign) {
+      c.consentForm = undefined;
+      c.siteMark = undefined;
+      c.set('preOp.consent', undefined);
+      c.set('preOp.siteMarked', undefined);
+    }
+    // Nothing checked or given for one patient counts for another.
+    if (personKey(c) !== person) {
+      c.preOp = {};
+      c.pacs = [];
+      c.antibiotics = [];
+      c.vitals = [];
+    }
     if (c.status === OtStatus.POSTPONED) {
       c.stageLog.push({
         at: new Date(),
@@ -691,6 +774,11 @@ export class PartnerOtService {
     await this.record(actor, 'OtCase', c.id, c.caseNo, {
       change: moved ? 'rescheduled' : 'details_updated',
       ...(moved && { room: c.roomName, start: c.start.toISOString() }),
+      ...(resign && {
+        procedure: c.procedure,
+        side: c.side,
+        cleared: 'consent and site marking',
+      }),
     });
     return this.toResponse(c, await this.caseContext(actor, c));
   }
@@ -784,6 +872,16 @@ export class PartnerOtService {
       for (const k of PRE_OP_ITEMS) {
         const v = dto.preOp[k];
         if (v === undefined) continue;
+        // Unticking by hand never erases what was signed or given.
+        if (!v && k === 'consent' && c.consentForm)
+          throw new BadRequestException(
+            'This consent form is signed. Withdraw it instead',
+          );
+        if (!v && k === 'antibiotic' && c.antibiotics?.length)
+          throw new BadRequestException(
+            'A dose is logged. Remove it from the antibiotic log instead',
+          );
+        if (!v && k === 'siteMarked') c.siteMark = undefined;
         if (v && !preOp[k]) preOp[k] = tick;
         if (!v) preOp[k] = undefined;
         changed.push(`${v ? '' : 'un'}${k}`);
@@ -882,57 +980,41 @@ export class PartnerOtService {
 
   async intraOp(actor: PartnerActor, id: string, dto: OtIntraOpDto) {
     const c = await this.load(actor, id);
-    const intraOp = { ...(c.intraOp ?? {}) };
     const changed: string[] = [];
+    // Field by field: copying the whole record lost what was logged before.
+    const put = (
+      key: 'eblMl' | 'ivFluidMl' | 'urineOutputMl',
+      label: string,
+      max: number,
+      total?: number,
+      delta?: number,
+    ) => {
+      if (total === undefined && delta === undefined) return;
+      const asked = total ?? (c.intraOp?.[key] ?? 0) + delta!;
+      const ml = Math.max(0, Math.min(max, asked));
+      c.set(`intraOp.${key}`, ml);
+      changed.push(`${label}=${ml}`);
+    };
+    put('eblMl', 'ebl', 30000, dto.eblMl, dto.eblDeltaMl);
+    put('ivFluidMl', 'ivFluid', 50000, dto.ivFluidMl, dto.ivFluidDeltaMl);
+    put('urineOutputMl', 'urine', 20000, dto.urineOutputMl, dto.urineDeltaMl);
 
-    if (dto.eblMl !== undefined) {
-      intraOp.eblMl = Math.max(0, Math.min(30000, dto.eblMl));
-      changed.push(`ebl=${intraOp.eblMl}`);
-    } else if (dto.eblDeltaMl !== undefined) {
-      intraOp.eblMl = Math.max(
-        0,
-        Math.min(30000, (intraOp.eblMl ?? 0) + dto.eblDeltaMl),
+    if (dto.surgicalCountVerified !== undefined) {
+      c.set(
+        'intraOp.surgicalCount',
+        dto.surgicalCountVerified
+          ? { at: new Date(), byName: actor.member.fullName }
+          : undefined,
       );
-      changed.push(`ebl=${intraOp.eblMl}`);
-    }
-
-    if (dto.ivFluidMl !== undefined) {
-      intraOp.ivFluidMl = Math.max(0, Math.min(50000, dto.ivFluidMl));
-      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
-    } else if (dto.ivFluidDeltaMl !== undefined) {
-      intraOp.ivFluidMl = Math.max(
-        0,
-        Math.min(50000, (intraOp.ivFluidMl ?? 0) + dto.ivFluidDeltaMl),
+      changed.push(
+        `surgicalCount=${dto.surgicalCountVerified ? 'verified' : 'pending'}`,
       );
-      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
     }
-
-    if (dto.urineOutputMl !== undefined) {
-      intraOp.urineOutputMl = Math.max(0, Math.min(20000, dto.urineOutputMl));
-      changed.push(`urine=${intraOp.urineOutputMl}`);
-    } else if (dto.urineDeltaMl !== undefined) {
-      intraOp.urineOutputMl = Math.max(
-        0,
-        Math.min(20000, (intraOp.urineOutputMl ?? 0) + dto.urineDeltaMl),
-      );
-      changed.push(`urine=${intraOp.urineOutputMl}`);
-    }
-
-    if (dto.surgicalCountVerified === true) {
-      intraOp.surgicalCount = { at: new Date(), byName: actor.member.fullName };
-      changed.push('surgicalCount=verified');
-    } else if (dto.surgicalCountVerified === false) {
-      intraOp.surgicalCount = undefined;
-      changed.push('surgicalCount=pending');
-    }
-
     if (dto.bloodUnitsNote !== undefined) {
-      intraOp.bloodUnitsNote = dto.bloodUnitsNote || undefined;
+      c.set('intraOp.bloodUnitsNote', dto.bloodUnitsNote || undefined);
       changed.push('bloodUnitsNote');
     }
 
-    c.intraOp = intraOp;
-    c.markModified('intraOp');
     await c.save();
     if (changed.length) {
       await this.record(actor, 'OtCase', c.id, c.caseNo, {
@@ -1144,6 +1226,14 @@ export class PartnerOtService {
       noKnownAllergies = alerts.noKnownAllergies;
       imagingOrderId = imagingOrder?._id?.toString() ?? null;
     }
+    // The anaesthetist asks too, and may be the only one who did.
+    const pac = c.pacs?.at(-1);
+    allergies.push(...listed(pac?.allergies));
+    if (pac && !pac.allergies.length)
+      noKnownAllergies ??= {
+        recordedByName: pac.anaesthetistName,
+        at: pac.at.toISOString(),
+      };
 
     return {
       patientId: pid?.toString() ?? null,
@@ -1152,6 +1242,7 @@ export class PartnerOtService {
       noKnownAllergies: allergies.length ? null : noKnownAllergies,
       imagingOrderId,
       blood,
+      charts: charts(c, actor.permissions),
     };
   }
 
@@ -1179,7 +1270,7 @@ export class PartnerOtService {
     return new Types.ObjectId(id);
   }
 
-  private async load(actor: PartnerActor, id: string) {
+  async load(actor: PartnerActor, id: string) {
     const c = await this.caseModel
       .findOne({ _id: this.oid(id), providerId: actor.provider._id })
       .exec();
@@ -1236,6 +1327,19 @@ export class PartnerOtService {
       preOp: Object.fromEntries(
         PRE_OP_ITEMS.map((k) => [k, tickOut(preOp[k])]),
       ),
+      consentForm: c.consentForm
+        ? {
+            consentId: c.consentForm.consentId.toString(),
+            signerName: c.consentForm.signerName,
+            relationship: c.consentForm.relationship,
+            surgeonName: c.consentForm.surgeonName,
+            at: c.consentForm.at.toISOString(),
+          }
+        : null,
+      siteMark: extra?.charts?.siteMark ?? null,
+      pac: extra?.charts?.pac ?? null,
+      antibiotics: extra?.charts?.antibiotics ?? [],
+      vitals: extra?.charts?.vitals ?? [],
       safety: {
         signIn: tickOut(c.safety?.signIn),
         timeOut: tickOut(c.safety?.timeOut),
@@ -1306,7 +1410,7 @@ export class PartnerOtService {
     };
   }
 
-  private record(
+  record(
     actor: PartnerActor,
     targetType: string,
     targetId: string,

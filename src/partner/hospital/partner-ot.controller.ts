@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -8,11 +9,24 @@ import {
   Post,
   Query,
   Res,
+  UploadedFile,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import {
+  FileFieldsInterceptor,
+  FileInterceptor,
+} from '@nestjs/platform-express';
 import type { Response } from 'express';
+import { memoryStorage } from 'multer';
 import { sendPdf } from './send-pdf';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -24,10 +38,12 @@ import {
 } from '../rbac/partner-perm.guard';
 import type { PartnerActor } from '../rbac/partner-perm.guard';
 import { Perm } from '../rbac/partner-permissions';
+import { PartnerOtChartsService } from './partner-ot-charts.service';
 import { PartnerOtService } from './partner-ot.service';
 import {
   BookOtCaseDto,
   CreateOtRoomDto,
+  OtAntibioticDto,
   OtAvailabilityQueryDto,
   OtCasesQueryDto,
   OtChecklistDto,
@@ -35,11 +51,21 @@ import {
   OtIntraOpDto,
   OtLogConsumableDto,
   OtPostOpDto,
+  OtSiteMarkDto,
   OtStageDto,
   OtTimeDto,
+  OtVitalsDto,
+  SignOtConsentDto,
+  SignOtPacDto,
   UpdateOtCaseDto,
   UpdateOtRoomDto,
 } from './dto/ot.dto';
+
+/** Signature images: small JPEGs from the signature pad. */
+const SIGNATURES = {
+  storage: memoryStorage(),
+  limits: { fileSize: 300 * 1024 },
+};
 
 /** Operation Theatre Scheduler (hospitals). */
 @ApiTags('Partner - Operation Theatre')
@@ -48,7 +74,10 @@ import {
 @Roles(UserRole.PARTNER)
 @Controller('partner/ot')
 export class PartnerOtController {
-  constructor(private readonly ot: PartnerOtService) {}
+  constructor(
+    private readonly ot: PartnerOtService,
+    private readonly charts: PartnerOtChartsService,
+  ) {}
 
   @Get('rooms')
   @RequirePerm(Perm.OT_VIEW)
@@ -171,6 +200,143 @@ export class PartnerOtController {
     @Body() dto: OtChecklistDto,
   ) {
     return this.ot.checklist(a, id, dto);
+  }
+
+  @Get('cases/:id/consent')
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary: "This operation's consent sheet: the wording and its usual risks",
+  })
+  consentSheet(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.charts.consentSheet(a, id);
+  }
+
+  @Post('cases/:id/consent')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary:
+      'Sign the surgical consent (patient or next of kin, and surgeon): saves the PDF and ticks the checklist',
+  })
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'signature', maxCount: 1 },
+        { name: 'surgeonSignature', maxCount: 1 },
+      ],
+      SIGNATURES,
+    ),
+  )
+  signConsent(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SignOtConsentDto,
+    @UploadedFiles()
+    files?: Partial<
+      Record<'signature' | 'surgeonSignature', Express.Multer.File[]>
+    >,
+  ) {
+    return this.charts.signConsent(
+      a,
+      id,
+      dto,
+      files?.signature?.[0],
+      files?.surgeonSignature?.[0],
+    );
+  }
+
+  @Post('cases/:id/consent/withdraw')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({ summary: 'Withdraw the signed surgical consent' })
+  withdrawConsent(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.charts.withdrawConsent(a, id);
+  }
+
+  @Post('cases/:id/site-mark')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary: 'Mark the operative site on the body outline, on the booked side',
+  })
+  markSite(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtSiteMarkDto,
+  ) {
+    return this.charts.markSite(a, id, dto);
+  }
+
+  @Post('cases/:id/pac')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'The pre-anaesthesia check, signed by the anaesthetist',
+  })
+  @UseInterceptors(FileInterceptor('signature', SIGNATURES))
+  signPac(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: SignOtPacDto,
+    @UploadedFile() signature?: Express.Multer.File,
+  ) {
+    return this.charts.signPac(a, id, dto, signature);
+  }
+
+  @Get('cases/:id/pre-op.pdf')
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary: 'The marked site and the pre-anaesthesia check as a PDF',
+  })
+  async preOpPdf(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.charts.preOpPdf(a, id));
+  }
+
+  @Post('cases/:id/antibiotics')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({
+    summary:
+      'Log a dose of the prophylactic antibiotic and when it is due again (checked against the allergies)',
+  })
+  logAntibiotic(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtAntibioticDto,
+  ) {
+    return this.charts.logAntibiotic(a, id, dto);
+  }
+
+  @Delete('cases/:id/antibiotics/:doseId')
+  @RequirePerm(Perm.OT_MANAGE)
+  @ApiOperation({ summary: 'Remove a dose logged by mistake' })
+  removeAntibiotic(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Param('doseId') doseId: string,
+  ) {
+    return this.charts.removeAntibiotic(a, id, doseId);
+  }
+
+  @Post('cases/:id/vitals')
+  @HttpCode(200)
+  @RequirePerm(Perm.OT_MANAGE, Perm.TELEMETRY_RECORD)
+  @ApiOperation({
+    summary:
+      "Vital signs typed on the wall screen; an inpatient's ward chart gets them too",
+  })
+  logVitals(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() dto: OtVitalsDto,
+  ) {
+    return this.charts.logVitals(a, id, dto);
   }
 
   @Post('cases/:id/times')

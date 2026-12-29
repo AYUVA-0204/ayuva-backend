@@ -181,6 +181,56 @@ export class RegisterDonationDto {
   bags: NewBagDto[];
 }
 
+/** A bag bought in from another blood bank, already screened there. */
+export class ReceiveBagDto {
+  @Bag() bagNo: string;
+  @ApiProperty({ example: 'Red Cross Blood Centre' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(2, { message: 'Name the blood bank the bag came from' })
+  @MaxLength(160)
+  supplierName: string;
+  @OptionalText(80) supplierLicenceNo?: string;
+  @ApiProperty({ enum: BLOOD_GROUPS })
+  @IsIn(BLOOD_GROUPS)
+  group: BloodGroup;
+  @ApiProperty({ enum: BLOOD_COMPONENTS })
+  @IsIn(BLOOD_COMPONENTS)
+  component: BloodComponent;
+  @ApiProperty({ description: 'YYYY-MM-DD, as printed on the bag' })
+  @Matches(YMD, { message: 'Enter the expiry date printed on the bag' })
+  expiryDate: string;
+  @ApiPropertyOptional({ description: 'The fridge, freezer or agitator' })
+  @IsOptional()
+  @IsMongoId()
+  storageId?: string;
+  @OptionalText(40, 'Shelf 2') slot?: string;
+  @ApiProperty({
+    description: 'Someone here read the supplier’s test results on the bag',
+  })
+  @Equals(true, {
+    message:
+      'Check on the bag that all five infection tests are non-reactive first',
+  })
+  screened: boolean;
+}
+
+export const SPLIT_INTO = ['prbc', 'platelets', 'ffp'] as const;
+
+export class ReleaseDonationDto {
+  @ApiPropertyOptional({
+    enum: SPLIT_INTO,
+    isArray: true,
+    description: 'Components to make of it; left out, it is released as it is',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayUnique()
+  @IsIn(SPLIT_INTO, { each: true })
+  splitInto?: (typeof SPLIT_INTO)[number][];
+}
+
 export class ScreeningResultDto {
   @ApiProperty({ enum: TTI_TESTS }) @IsIn(TTI_TESTS) test: TtiTest;
   @ApiProperty({
@@ -235,6 +285,7 @@ export class DiscardBagDto {
 
 export class MoveBagDto {
   @ApiProperty() @IsMongoId() storageId: string;
+  @OptionalText(40, 'Shelf 2') slot?: string;
 }
 
 export class CreateStorageDto {

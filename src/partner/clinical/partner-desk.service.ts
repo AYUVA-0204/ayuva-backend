@@ -62,6 +62,7 @@ const ORG_RECORDS: [
   ['partner_case_messages', (org) => ({ providerId: org })],
   ['partner_admissions', (org) => ({ providerId: org })],
   ['partner_consents', (org) => ({ providerId: org })],
+  ['partner_ot_cases', (org) => ({ providerId: org })],
   ['partner_visit_vitals', (org) => ({ providerId: org })],
   ['partner_bill_payments', (org) => ({ providerId: org })],
   ['partner_dispenses', (org) => ({ providerId: org })],

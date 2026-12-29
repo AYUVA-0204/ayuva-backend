@@ -41,6 +41,7 @@ import { UserRole } from '../core/users/schemas/user.schema';
 import {
   PartnerCtx,
   PartnerPermGuard,
+  RequireAnyPerm,
   RequirePerm,
 } from './rbac/partner-perm.guard';
 import type { PartnerActor } from './rbac/partner-perm.guard';
@@ -1987,6 +1988,17 @@ export class PartnerHospitalController {
   }
 
   /** Insurance the patient saved in their app, for admissions and claims. */
+  @Get('patients/:id/billing')
+  @RequirePerm(Perm.PATIENTS_VIEW)
+  @RequireAnyPerm(Perm.WARDS_VIEW, Perm.BILLING_VIEW)
+  @ApiOperation({
+    summary:
+      "One patient's stays with their balances, and (with billing access) every payment",
+  })
+  patientBilling(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
+    return this.billPayments.forPatient(a, id);
+  }
+
   @Get('patients/:id/insurance')
   @RequirePerm(Perm.PATIENTS_VIEW)
   async patientInsurance(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {

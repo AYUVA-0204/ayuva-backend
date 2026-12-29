@@ -12,6 +12,8 @@ import { AuditLogService } from '../../audit-log/audit-log.service';
 import { LiveBus } from '../../common/live/live-bus.service';
 import { AuditAction } from '../../audit-log/schemas/audit-log.schema';
 import { PartnerActor } from '../rbac/partner-perm.guard';
+import { Perm } from '../rbac/partner-permissions';
+import { PartnerChargesService } from './partner-charges.service';
 import { PartnerPatientsService } from '../clinical/partner-patients.service';
 import {
   AdmissionDocument,
@@ -78,6 +80,7 @@ export class PartnerBillPaymentsService {
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
     private readonly online: OnlinePaymentsService,
+    private readonly charges: PartnerChargesService,
   ) {}
 
   /** `walletApproved`: the patient has just approved this charge with their code. */
@@ -428,6 +431,120 @@ export class PartnerBillPaymentsService {
       .limit(limit)
       .lean<BillPaymentRow[]>()
       .exec();
+  }
+
+  /**
+   * One patient's bills here, for their profile: each stay with its balance,
+   * and every payment (desk receipts and online ones), newest first. Payments
+   * are null for a role that sees a stay's charges but not the receipts.
+   */
+  async forPatient(actor: PartnerActor, id: string) {
+    const patient = await this.patients.assertLinked(actor, id);
+    const mine = { providerId: actor.provider._id, patientId: patient._id };
+    const stays = await this.admissionModel
+      .find(mine)
+      .sort({ admittedAt: -1 })
+      .select('admissionNo patientName status admittedAt dischargedAt')
+      .exec();
+    const balances = await this.charges.balances(
+      actor,
+      stays.map((a) => a.id),
+    );
+    const none = { total: 0, paid: 0, balance: 0 };
+    return {
+      stays: stays.map((a) => ({
+        id: a.id,
+        admissionNo: a.admissionNo,
+        patientName: a.patientName,
+        status: a.status,
+        admittedAt: a.admittedAt.toISOString(),
+        dischargedAt: a.dischargedAt?.toISOString() ?? null,
+        ...(balances.get(a.id) ?? none),
+      })),
+      payments: actor.permissions.includes(Perm.BILLING_VIEW)
+        ? await this.paymentsOf(
+            mine,
+            patient.fullName,
+            new Map(stays.map((a) => [a.id, a.admissionNo])),
+          )
+        : null,
+    };
+  }
+
+  private async paymentsOf(
+    mine: { providerId: Types.ObjectId; patientId: Types.ObjectId },
+    patientName: string,
+    admissionNos: Map<string, string>,
+  ) {
+    const [desk, online] = await Promise.all([
+      this.paymentModel
+        .find(mine)
+        .sort({ receivedAt: -1 })
+        .limit(100)
+        .lean<BillPaymentRow[]>()
+        .exec(),
+      this.txModel.find(mine).sort({ createdAt: -1 }).limit(100).exec(),
+    ]);
+    const at = (p: { paidAt: string | null; createdAt: string }) =>
+      p.paidAt ?? p.createdAt;
+    return [
+      ...desk.map((p) => {
+        const row = this.row(p);
+        const stay = admissionNos.get(p.admissionId?.toString() ?? '');
+        return { ...row, description: row.description ?? stay ?? null };
+      }),
+      ...online.map((t) => this.onlineRow(t, patientName)),
+    ].sort((a, b) => at(b).localeCompare(at(a)));
+  }
+
+  /** An online payment, as Recent transactions lists it. */
+  onlineRow(t: TransactionDocument, patientName: string) {
+    const meta = (t.metadata ?? {}) as Record<string, string>;
+    const refunded = t.refundAmount ?? 0;
+    return {
+      id: t.id,
+      source: 'online' as const,
+      receiptNo: `AYV-${t.id.slice(-8).toUpperCase()}`,
+      invoiceNo: null,
+      patientName,
+      description: null,
+      amount: t.amount,
+      currency: t.currency,
+      method: t.paymentMethod ?? null,
+      methods: t.paymentMethod
+        ? [
+            {
+              method: t.paymentMethod,
+              amount: t.amount,
+              reference: null,
+              claimNo: null,
+            },
+          ]
+        : [],
+      split: false,
+      status: t.status,
+      settlementStatus: t.settlementStatus,
+      paidAt: t.paidAt?.toISOString() ?? null,
+      createdAt: (t.createdAt ?? new Date()).toISOString(),
+      recordedByName: null,
+      voidReason: null,
+      refunded,
+      refunds: refunded
+        ? [
+            {
+              refundNo: meta.refundNo ?? `RFD-${t.id.slice(-6).toUpperCase()}`,
+              amount: refunded,
+              method:
+                meta.refundDestination === 'wallet'
+                  ? 'ayuva_care_pay'
+                  : (t.paymentMethod ?? 'online'),
+              reason: t.refundReason ?? 'Refunded',
+              at: (t.refundedAt ?? new Date()).toISOString(),
+              byName: meta.refundedBy ?? null,
+            },
+          ]
+        : [],
+    };
   }
 
   /** Same shape as an online transaction row, plus each method's share. */

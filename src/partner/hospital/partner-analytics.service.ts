@@ -741,54 +741,12 @@ export class PartnerAnalyticsService {
         .sort((a, b) => b.amount - a.amount),
       daily,
       recent: [
-        ...recent.map((t) => {
-          const meta = (t.metadata ?? {}) as Record<string, string>;
-          const refunded = t.refundAmount ?? 0;
-          return {
-            id: t.id,
-            source: 'online' as const,
-            receiptNo: `AYV-${t.id.slice(-8).toUpperCase()}`,
-            invoiceNo: null,
-            patientName: nameById.get(t.patientId.toString()) ?? 'Patient',
-            description: null,
-            amount: t.amount,
-            currency: t.currency,
-            method: t.paymentMethod ?? null,
-            methods: t.paymentMethod
-              ? [
-                  {
-                    method: t.paymentMethod,
-                    amount: t.amount,
-                    reference: null,
-                    claimNo: null,
-                  },
-                ]
-              : [],
-            split: false,
-            status: t.status,
-            settlementStatus: t.settlementStatus,
-            paidAt: t.paidAt?.toISOString() ?? null,
-            createdAt: (t.createdAt ?? new Date()).toISOString(),
-            recordedByName: null,
-            voidReason: null,
-            refunded,
-            refunds: refunded
-              ? [
-                  {
-                    refundNo: meta.refundNo ?? `RFD-${t.id.slice(-6).toUpperCase()}`,
-                    amount: refunded,
-                    method:
-                      meta.refundDestination === 'wallet'
-                        ? 'ayuva_care_pay'
-                        : t.paymentMethod ?? 'online',
-                    reason: t.refundReason ?? 'Refunded',
-                    at: (t.refundedAt ?? new Date()).toISOString(),
-                    byName: meta.refundedBy ?? null,
-                  },
-                ]
-              : [],
-          };
-        }),
+        ...recent.map((t) =>
+          this.billPayments.onlineRow(
+            t,
+            nameById.get(t.patientId.toString()) ?? 'Patient',
+          ),
+        ),
         ...deskRecent.map((p) => this.billPayments.row(p)),
       ]
         .sort((a, b) =>
