@@ -53,6 +53,7 @@ function build(opts: { wallet?: number; saveFails?: boolean } = {}) {
     } as never,
     { record: jest.fn().mockResolvedValue(undefined) } as never,
     { publish: jest.fn() } as never,
+    {} as never,
   );
   // Receipt numbering and the row shape have nothing to do with the money.
   Object.assign(service, {
@@ -234,6 +235,7 @@ describe('PartnerBillPaymentsService: refunds of online payments', () => {
       {} as never,
       { record: jest.fn().mockResolvedValue(undefined) } as never,
       { publish: jest.fn() } as never,
+      {} as never,
     );
     Object.assign(service, {
       txModel: {
@@ -262,5 +264,92 @@ describe('PartnerBillPaymentsService: refunds of online payments', () => {
     ]);
     expect(stored.refundAmount).toBe(200);
     expect(wallet.credited).toBe(200);
+  });
+});
+
+describe('One patient’s bills on their profile', () => {
+  const chain = (rows: unknown[]) => {
+    const q: Record<string, unknown> = { exec: () => Promise.resolve(rows) };
+    for (const step of ['sort', 'select', 'limit', 'lean']) q[step] = () => q;
+    return { find: jest.fn(() => q) };
+  };
+  const stay = {
+    id: 'a1',
+    admissionNo: 'ADM-1',
+    patientName: 'Asha Rao',
+    status: 'admitted',
+    admittedAt: new Date('2026-12-20T10:00:00Z'),
+  };
+  const receipt = {
+    _id: new Types.ObjectId(),
+    receiptNo: 'RCP-1',
+    patientName: 'Asha Rao',
+    admissionId: 'a1',
+    parts: [{ method: DeskPaymentMethod.CASH, amount: 2000 }],
+    total: 2000,
+    receivedAt: new Date('2026-12-21T10:00:00Z'),
+  };
+  const online = {
+    id: '6b336018ed251a52f55e1283',
+    amount: 500,
+    currency: 'INR',
+    paymentMethod: 'upi',
+    status: 'SUCCESSFUL',
+    paidAt: new Date('2026-12-22T10:00:00Z'),
+    createdAt: new Date('2026-12-22T09:59:00Z'),
+  };
+  const bills = (permissions: string[]) => {
+    const receipts = chain([receipt]);
+    const service = new PartnerBillPaymentsService(
+      receipts as never,
+      chain([stay]) as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      chain([online]) as never,
+      {} as never,
+      {
+        assertLinked: () =>
+          Promise.resolve({ _id: PATIENT, fullName: 'Asha Rao' }),
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        balances: () =>
+          Promise.resolve(
+            new Map([['a1', { total: 9000, paid: 2000, balance: 7000 }]]),
+          ),
+      } as never,
+    );
+    return {
+      receipts,
+      result: service.forPatient({ ...ACTOR, permissions } as never, 'p'),
+    };
+  };
+
+  it('lists each stay with its balance, and desk and online payments, newest first', async () => {
+    const { stays, payments } = await bills(['billing.view']).result;
+    expect(stays).toEqual([
+      expect.objectContaining({
+        admissionNo: 'ADM-1',
+        balance: 7000,
+        dischargedAt: null,
+      }),
+    ]);
+    expect(payments?.map((p) => [p.source, p.amount, p.patientName])).toEqual([
+      ['online', 500, 'Asha Rao'],
+      ['desk', 2000, 'Asha Rao'],
+    ]);
+  });
+
+  it('names the stay on a receipt without a description', async () => {
+    const { payments } = await bills(['billing.view']).result;
+    expect(payments?.map((p) => p.description)).toEqual([null, 'ADM-1']);
+  });
+
+  it('leaves the payments out for a role without billing access', async () => {
+    const { receipts, result } = bills(['wards.view']);
+    expect(await result).toMatchObject({ payments: null, stays: [{}] });
+    expect(receipts.find).not.toHaveBeenCalled();
   });
 });
