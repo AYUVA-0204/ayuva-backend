@@ -882,57 +882,41 @@ export class PartnerOtService {
 
   async intraOp(actor: PartnerActor, id: string, dto: OtIntraOpDto) {
     const c = await this.load(actor, id);
-    const intraOp = { ...(c.intraOp ?? {}) };
     const changed: string[] = [];
+    // Field by field: copying the whole record lost what was logged before.
+    const put = (
+      key: 'eblMl' | 'ivFluidMl' | 'urineOutputMl',
+      label: string,
+      max: number,
+      total?: number,
+      delta?: number,
+    ) => {
+      if (total === undefined && delta === undefined) return;
+      const asked = total ?? (c.intraOp?.[key] ?? 0) + delta!;
+      const ml = Math.max(0, Math.min(max, asked));
+      c.set(`intraOp.${key}`, ml);
+      changed.push(`${label}=${ml}`);
+    };
+    put('eblMl', 'ebl', 30000, dto.eblMl, dto.eblDeltaMl);
+    put('ivFluidMl', 'ivFluid', 50000, dto.ivFluidMl, dto.ivFluidDeltaMl);
+    put('urineOutputMl', 'urine', 20000, dto.urineOutputMl, dto.urineDeltaMl);
 
-    if (dto.eblMl !== undefined) {
-      intraOp.eblMl = Math.max(0, Math.min(30000, dto.eblMl));
-      changed.push(`ebl=${intraOp.eblMl}`);
-    } else if (dto.eblDeltaMl !== undefined) {
-      intraOp.eblMl = Math.max(
-        0,
-        Math.min(30000, (intraOp.eblMl ?? 0) + dto.eblDeltaMl),
+    if (dto.surgicalCountVerified !== undefined) {
+      c.set(
+        'intraOp.surgicalCount',
+        dto.surgicalCountVerified
+          ? { at: new Date(), byName: actor.member.fullName }
+          : undefined,
       );
-      changed.push(`ebl=${intraOp.eblMl}`);
-    }
-
-    if (dto.ivFluidMl !== undefined) {
-      intraOp.ivFluidMl = Math.max(0, Math.min(50000, dto.ivFluidMl));
-      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
-    } else if (dto.ivFluidDeltaMl !== undefined) {
-      intraOp.ivFluidMl = Math.max(
-        0,
-        Math.min(50000, (intraOp.ivFluidMl ?? 0) + dto.ivFluidDeltaMl),
+      changed.push(
+        `surgicalCount=${dto.surgicalCountVerified ? 'verified' : 'pending'}`,
       );
-      changed.push(`ivFluid=${intraOp.ivFluidMl}`);
     }
-
-    if (dto.urineOutputMl !== undefined) {
-      intraOp.urineOutputMl = Math.max(0, Math.min(20000, dto.urineOutputMl));
-      changed.push(`urine=${intraOp.urineOutputMl}`);
-    } else if (dto.urineDeltaMl !== undefined) {
-      intraOp.urineOutputMl = Math.max(
-        0,
-        Math.min(20000, (intraOp.urineOutputMl ?? 0) + dto.urineDeltaMl),
-      );
-      changed.push(`urine=${intraOp.urineOutputMl}`);
-    }
-
-    if (dto.surgicalCountVerified === true) {
-      intraOp.surgicalCount = { at: new Date(), byName: actor.member.fullName };
-      changed.push('surgicalCount=verified');
-    } else if (dto.surgicalCountVerified === false) {
-      intraOp.surgicalCount = undefined;
-      changed.push('surgicalCount=pending');
-    }
-
     if (dto.bloodUnitsNote !== undefined) {
-      intraOp.bloodUnitsNote = dto.bloodUnitsNote || undefined;
+      c.set('intraOp.bloodUnitsNote', dto.bloodUnitsNote || undefined);
       changed.push('bloodUnitsNote');
     }
 
-    c.intraOp = intraOp;
-    c.markModified('intraOp');
     await c.save();
     if (changed.length) {
       await this.record(actor, 'OtCase', c.id, c.caseNo, {
