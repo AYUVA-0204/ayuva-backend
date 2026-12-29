@@ -53,7 +53,9 @@ import {
   PatientQueryDto,
   PayInvoiceDto,
   ReadingsQueryDto,
+  ReceiveBagDto,
   RegisterDonationDto,
+  ReleaseDonationDto,
   RequestBloodDto,
   RequestsQueryDto,
   ReturnBagDto,
@@ -96,6 +98,15 @@ export class BloodBankController {
     return this.stock.units(a, q);
   }
 
+  @Post('units')
+  @RequirePerm(Perm.BLOOD_MANAGE)
+  @ApiOperation({
+    summary: 'A bag from another blood bank, screened there: straight to stock',
+  })
+  receive(@PartnerCtx() a: PartnerActor, @Body() dto: ReceiveBagDto) {
+    return this.stock.receiveBag(a, dto);
+  }
+
   @Post('units/:id/move')
   @HttpCode(200)
   @RequirePerm(Perm.BLOOD_MANAGE)
@@ -104,7 +115,7 @@ export class BloodBankController {
     @Param('id') id: string,
     @Body() dto: MoveBagDto,
   ) {
-    return this.stock.moveBag(a, id, dto.storageId);
+    return this.stock.moveBag(a, id, dto);
   }
 
   @Post('units/:id/discard')
@@ -212,10 +223,17 @@ export class BloodBankController {
   @HttpCode(200)
   @RequirePerm(Perm.BLOOD_MANAGE)
   @ApiOperation({
-    summary: 'Quarantine → stock; refused unless all five are non-reactive',
+    summary:
+      'Quarantine → stock, whole or split into components; refused unless all five are non-reactive',
   })
-  releaseDonation(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
-    return this.stock.release(a, id);
+  releaseDonation(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Body() { splitInto }: ReleaseDonationDto,
+  ) {
+    return splitInto
+      ? this.stock.split(a, id, splitInto)
+      : this.stock.release(a, id);
   }
 
   // ── Requests, cross-match, issue ──

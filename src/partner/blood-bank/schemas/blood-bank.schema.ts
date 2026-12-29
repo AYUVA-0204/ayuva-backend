@@ -101,10 +101,14 @@ export class BloodDonation {
   @Prop({ trim: true }) replacementFor?: string;
   @Prop({ trim: true }) supplierName?: string;
   @Prop({ trim: true }) supplierLicenceNo?: string;
+  // Tested by the supplying blood bank, as someone here confirmed on receipt.
+  // Its five tests stay empty: they weren't done here.
+  @Prop() screenedBySupplier?: boolean;
 
   @Prop({ type: String, enum: BLOOD_GROUPS, required: true })
   group: BloodGroup;
-  @Prop({ required: true }) collectedAt: Date;
+  // A bag received ready to use says when it expires, not always when it was given.
+  @Prop() collectedAt?: Date;
 
   @Prop({ type: ScreeningPanelSchema, default: () => ({}) })
   tests: ScreeningPanel;
@@ -134,6 +138,8 @@ export const UNIT_STATUSES = [
   'transfused',
   // Sent to another hospital.
   'dispatched',
+  // Whole blood that was split into the donation's component bags.
+  'separated',
   'discarded',
 ] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
@@ -174,11 +180,13 @@ export class BloodUnit {
   @Prop({ type: String, enum: BLOOD_GROUPS, required: true })
   group: BloodGroup;
   @Prop() volumeMl?: number;
-  @Prop({ required: true }) collectedAt: Date;
+  @Prop() collectedAt?: Date;
   @Prop({ required: true }) expiresAt: Date;
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'BloodStorage' })
   storageId?: Types.ObjectId;
+  // Where in the fridge, e.g. "Shelf 2".
+  @Prop({ trim: true }) slot?: string;
 
   @Prop({
     type: String,

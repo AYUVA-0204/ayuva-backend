@@ -36,6 +36,8 @@ import {
   BloodSettingsDto,
   DiscardBagDto,
   DonationsQueryDto,
+  MoveBagDto,
+  ReceiveBagDto,
   RegisterDonationDto,
   ScreeningResultDto,
   UnitsQueryDto,
@@ -56,6 +58,9 @@ import {
 
 const DAY = 86_400_000;
 const HELD: UnitStatus[] = ['reserved', 'issued'];
+/** "Blood Fridge 1, Shelf 2" */
+const place = (storage: string, slot?: string) =>
+  slot ? `${storage}, ${slot}` : storage;
 const PRICE_FIELD = {
   whole_blood: 'wholeBloodPrice',
   prbc: 'prbcPrice',
@@ -221,7 +226,13 @@ export class BloodStockService {
               : view === 'quarantine'
                 ? ['quarantine', 'blocked']
                 : view === 'used'
-                  ? ['transfusing', 'transfused', 'dispatched', 'discarded']
+                  ? [
+                      'transfusing',
+                      'transfused',
+                      'dispatched',
+                      'separated',
+                      'discarded',
+                    ]
                   : IN_HOUSE,
       },
     };
@@ -243,6 +254,18 @@ export class BloodStockService {
       this.storageModel.find({ providerId: actor.provider._id }).lean().exec(),
     ]);
     const byId = new Map(storages.map((s) => [s._id.toString(), s]));
+    // Only bags bought in have a supplier; a donor's own name isn't sent here.
+    const boughtIn = await this.donationModel
+      .find({
+        _id: { $in: rows.map((u) => u.donationId) },
+        supplierName: { $type: 'string' },
+      })
+      .select('supplierName')
+      .lean()
+      .exec();
+    const supplier = new Map(
+      boughtIn.map((d) => [d._id.toString(), d.supplierName]),
+    );
     return rows.map((u) => {
       const s = u.storageId ? byId.get(u.storageId.toString()) : undefined;
       return {
@@ -254,26 +277,20 @@ export class BloodStockService {
               outOfRange: !!s.excursion && !s.excursion.endedAt,
             }
           : null,
+        slot: u.slot ?? null,
+        supplierName: supplier.get(u.donationId.toString()) ?? null,
       };
     });
   }
 
-  async moveBag(actor: PartnerActor, id: string, storageId: string) {
-    const [u, s] = await Promise.all([
-      this.unit(actor, id),
-      this.storageModel
-        .findOne({ _id: storageId, providerId: actor.provider._id })
-        .exec(),
-    ]);
-    if (!s) throw new NotFoundException('That fridge or freezer is gone');
+  async moveBag(actor: PartnerActor, id: string, dto: MoveBagDto) {
+    const u = await this.unit(actor, id);
+    const s = await this.storageFor(actor, u.component, dto.storageId);
     if (!IN_HOUSE.includes(u.status))
       throw new BadRequestException(`Bag ${u.bagNo} is no longer in stock`);
-    if (STORED_IN[u.component] !== s.kind)
-      throw new BadRequestException(
-        `${COMPONENT_LABEL[u.component]} isn't kept in a ${s.kind}`,
-      );
     u.storageId = s._id;
-    this.log(u, `Moved to ${s.name}`, actor);
+    u.slot = dto.slot || undefined;
+    this.log(u, `Moved to ${place(s.name, dto.slot)}`, actor);
     await u.save();
     await this.record(actor, 'BloodUnit', u.id, `${u.bagNo}: in ${s.name}`);
     this.live.publish(actor.provider._id, 'blood');
@@ -307,6 +324,94 @@ export class BloodStockService {
     await this.record(actor, 'BloodUnit', u.id, `${u.bagNo}: ${what}`);
     this.live.publish(actor.provider._id, 'blood');
     return { id: u.id };
+  }
+
+  /**
+   * A bag from another blood bank, tested there: usable at once. Who read the
+   * supplier's results on the bag is kept; the tests aren't marked as done here.
+   */
+  async receiveBag(actor: PartnerActor, dto: ReceiveBagDto) {
+    const { component, group, supplierName } = dto;
+    const bagNo = bagCode(dto.bagNo);
+    const today = dayStart(new Date());
+    const expiresOn = dateStart(dto.expiryDate);
+    if (expiresOn < today)
+      throw new BadRequestException(
+        'This bag has already expired: it can’t go into stock',
+      );
+    if (
+      expiresOn > new Date(today.getTime() + SHELF_LIFE_DAYS[component] * DAY)
+    )
+      throw new BadRequestException(
+        `The shelf life of ${COMPONENT_LABEL[component]} is at most ${SHELF_LIFE_DAYS[component]} days: check the expiry date`,
+      );
+    const home = dto.storageId
+      ? await this.storageFor(actor, component, dto.storageId)
+      : null;
+    const storageId =
+      home?._id ??
+      (await this.onlyStorages(actor.provider._id)).get(STORED_IN[component]);
+    if (await this.unitModel.exists({ providerId: actor.provider._id, bagNo }))
+      throw this.duplicateBag(bagNo, component);
+
+    let donation: BloodDonationDocument;
+    try {
+      donation = await withNextNo(
+        this.donationModel,
+        actor.provider._id,
+        'DN',
+        (donationNo) =>
+          this.donationModel.create({
+            providerId: actor.provider._id,
+            donationNo,
+            bagNo,
+            source: 'blood_centre',
+            supplierName,
+            supplierLicenceNo: dto.supplierLicenceNo || undefined,
+            screenedBySupplier: true,
+            group,
+            status: 'released',
+            releasedAt: new Date(),
+            releasedByName: actor.member.fullName,
+            registeredByName: actor.member.fullName,
+          }),
+      );
+    } catch (err) {
+      if (isDuplicate(err, bagNo)) throw this.duplicateBag(bagNo, component);
+      throw err;
+    }
+    try {
+      await this.unitModel.create({
+        providerId: actor.provider._id,
+        donationId: donation._id,
+        bagNo,
+        component,
+        group,
+        expiresAt: lastUse(expiresOn, 0),
+        storageId,
+        slot: dto.slot || undefined,
+        status: 'available',
+        history: [
+          this.event(
+            `Received from ${supplierName}, screened there${home ? `; put in ${place(home.name, dto.slot)}` : ''}`,
+            actor,
+          ),
+        ],
+      });
+    } catch (err) {
+      // Someone else took the bag number in between: leave nothing half-saved.
+      await this.donationModel.deleteOne({ _id: donation._id }).exec();
+      if (isDuplicate(err)) throw this.duplicateBag(bagNo, component);
+      throw err;
+    }
+    await this.record(
+      actor,
+      'BloodDonation',
+      donation.id,
+      `${donation.donationNo}: bag ${bagNo} received from ${supplierName}, screened there`,
+    );
+    this.live.publish(actor.provider._id, 'blood');
+    return this.oneDonation(actor, donation._id);
   }
 
   // ── Donations and the quarantine lock ─────────────────────────────────────
@@ -546,14 +651,8 @@ export class BloodStockService {
       .exec();
     if (!d) {
       const now = await this.donation(actor, id);
-      const left = TTI_TESTS.filter(
-        (t) => now.tests?.[t]?.result !== 'non_reactive',
-      ).map((t) => TTI_LABEL[t]);
-      throw new ConflictException(
-        now.status === 'reactive'
-          ? `${now.donationNo} has a reactive result and can't be released`
-          : `Locked in quarantine: ${left.join(', ')} not marked non-reactive yet`,
-      );
+      this.assertCleared(now);
+      throw new ConflictException(`${now.donationNo} can't be released`);
     }
     await this.unitModel
       .updateMany(
@@ -574,6 +673,79 @@ export class BloodStockService {
     );
     this.live.publish(actor.provider._id, 'blood');
     return this.oneDonation(actor, d._id);
+  }
+
+  /**
+   * Cleared whole blood made into its components. Each gets its own bag number
+   * and the shelf life of its kind, counted from the day the blood was given.
+   */
+  async split(actor: PartnerActor, id: string, parts: BloodComponent[]) {
+    const d = await this.donation(actor, id);
+    const whole = await this.unitModel
+      .findOne({
+        donationId: d._id,
+        component: 'whole_blood',
+        status: 'quarantine',
+      })
+      .exec();
+    if (!whole || !d.collectedAt)
+      throw new ConflictException(
+        `Only whole blood waiting in quarantine can be split, and ${d.donationNo} has none`,
+      );
+    const collectedAt = d.collectedAt;
+    const now = new Date();
+    const bags = parts.map((component) => ({
+      component,
+      bagNo: `${d.bagNo}-${COMPONENT_SUFFIX[component]}`,
+      expiresAt: defaultExpiry(component, collectedAt),
+    }));
+    const late = bags.find((b) => b.expiresAt <= now);
+    if (late)
+      throw new BadRequestException(
+        `${COMPONENT_LABEL[late.component]} keeps for ${SHELF_LIFE_DAYS[late.component]} days from collection: too late to make them from this bag`,
+      );
+    this.assertCleared(d);
+
+    const names = parts.map((c) => COMPONENT_LABEL[c]).join(', ');
+    const claimed = await this.unitModel.updateOne(
+      { _id: whole._id, status: 'quarantine' },
+      {
+        $set: { status: 'separated' },
+        $push: { history: this.event(`Separated into ${names}`, actor) },
+      },
+    );
+    if (!claimed.modifiedCount)
+      throw new ConflictException(
+        `${d.donationNo} was released a moment ago: refresh the page`,
+      );
+    const homes = await this.onlyStorages(actor.provider._id);
+    try {
+      await this.unitModel.insertMany(
+        bags.map((b) => ({
+          ...b,
+          providerId: actor.provider._id,
+          donationId: d._id,
+          batchNo: whole.batchNo,
+          group: d.group,
+          collectedAt,
+          storageId: homes.get(STORED_IN[b.component]),
+          // Released together with the donation, just below.
+          status: 'quarantine',
+          history: [this.event(`Made from bag ${whole.bagNo}`, actor)],
+        })),
+      );
+    } catch (err) {
+      await this.unitModel
+        .deleteMany({ donationId: d._id, _id: { $ne: whole._id } })
+        .exec();
+      await this.unitModel.updateOne(
+        { _id: whole._id },
+        { $set: { status: 'quarantine' }, $pop: { history: 1 } },
+      );
+      if (isDuplicate(err)) throw this.duplicateBag(d.bagNo);
+      throw err;
+    }
+    return this.release(actor, id);
   }
 
   // ── Shared with requests and transfusions ─────────────────────────────────
@@ -649,7 +821,7 @@ export class BloodStockService {
       componentLabel: COMPONENT_LABEL[u.component],
       group: u.group,
       volumeMl: u.volumeMl ?? null,
-      collectedAt: u.collectedAt.toISOString(),
+      collectedAt: u.collectedAt?.toISOString() ?? null,
       expiresAt: u.expiresAt.toISOString(),
       expiry: bagExpiry(u.expiresAt, now, warnDays),
       daysLeft: Math.floor((u.expiresAt.getTime() - now.getTime()) / DAY),
@@ -664,6 +836,42 @@ export class BloodStockService {
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────
+
+  /** Says which tests are missing, or that one is reactive. */
+  private assertCleared(d: BloodDonationDocument) {
+    if (d.status === 'reactive')
+      throw new ConflictException(
+        `${d.donationNo} has a reactive result and can't be released`,
+      );
+    const left = TTI_TESTS.filter(
+      (t) => d.tests?.[t]?.result !== 'non_reactive',
+    ).map((t) => TTI_LABEL[t]);
+    if (left.length)
+      throw new ConflictException(
+        `Locked in quarantine: ${left.join(', ')} not marked non-reactive yet`,
+      );
+  }
+
+  /** A fridge, freezer or agitator of this blood bank that can hold the component. */
+  private async storageFor(
+    actor: PartnerActor,
+    component: BloodComponent,
+    storageId: string,
+  ) {
+    const s = await this.storageModel
+      .findOne({
+        _id: storageId,
+        providerId: actor.provider._id,
+        active: true,
+      })
+      .exec();
+    if (!s) throw new NotFoundException('That fridge or freezer is gone');
+    if (STORED_IN[component] !== s.kind)
+      throw new BadRequestException(
+        `${COMPONENT_LABEL[component]} isn't kept in ${s.kind === 'agitator' ? 'an' : 'a'} ${s.kind}`,
+      );
+    return s;
+  }
 
   private async lockBags(actor: PartnerActor, d: BloodDonationDocument) {
     await this.unitModel
@@ -759,8 +967,9 @@ export class BloodStockService {
       replacementFor: d.replacementFor ?? null,
       supplierName: d.supplierName ?? null,
       supplierLicenceNo: d.supplierLicenceNo ?? null,
+      screenedBySupplier: !!d.screenedBySupplier,
       group: d.group,
-      collectedAt: d.collectedAt.toISOString(),
+      collectedAt: d.collectedAt?.toISOString() ?? null,
       status: d.status,
       verdict: screeningVerdict(results),
       tests: TTI_TESTS.map((t) => ({
@@ -805,8 +1014,12 @@ export class BloodStockService {
     return new Types.ObjectId(id);
   }
 
-  private duplicateBag(bagNo: string) {
-    return new ConflictException(`Bag ${bagNo} is already registered`);
+  private duplicateBag(bagNo: string, received?: BloodComponent) {
+    // Suppliers print one donation number on all of its component bags.
+    const other = received
+      ? `. For another component of the same donation, add its type: ${bagNo}-${COMPONENT_SUFFIX[received]}`
+      : '';
+    return new ConflictException(`Bag ${bagNo} is already registered${other}`);
   }
 
   private event(what: string, actor: PartnerActor) {
