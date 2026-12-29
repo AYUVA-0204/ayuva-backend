@@ -21,6 +21,13 @@ export function isOriginAllowed(
 const EXEMPT_PATHS = ['/health', '/api/v1/scan-view'];
 
 /**
+ * Banner pictures are public. An <img> sends no Origin, and on Render the portal
+ * and the API count as different sites, so the portal's own pictures were refused.
+ */
+const isPublicPicture = (req: Request): boolean =>
+  req.method === 'GET' && req.path.startsWith('/api/v1/ads/images/');
+
+/**
  * Production browser lock. CORS only hides responses; this stops the request
  * itself. A request carrying an Origin that is not one of our frontends gets
  * 403 before any controller runs. Requests with no Origin (mobile app,
@@ -29,7 +36,7 @@ const EXEMPT_PATHS = ['/health', '/api/v1/scan-view'];
  */
 export function originGuardMiddleware(allowed: string[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (EXEMPT_PATHS.includes(req.path)) return next();
+    if (EXEMPT_PATHS.includes(req.path) || isPublicPicture(req)) return next();
     const origin = req.headers.origin;
     if (origin) {
       if (isOriginAllowed(origin, allowed)) return next();

@@ -8,7 +8,7 @@ const allowed = parseAllowedOrigins(
   'https://ayuvaxai.com, https://Admin.ayuvaxai.com/ ,',
 );
 
-function run(path: string, headers: Record<string, string>) {
+function run(path: string, headers: Record<string, string>, method = 'GET') {
   const res = { code: 0, status: jest.fn(), json: jest.fn() };
   res.status.mockImplementation((c: number) => {
     res.code = c;
@@ -16,7 +16,7 @@ function run(path: string, headers: Record<string, string>) {
   });
   const next = jest.fn();
   originGuardMiddleware(allowed)(
-    { path, headers } as never,
+    { path, headers, method } as never,
     res as never,
     next,
   );
@@ -67,5 +67,13 @@ describe('allowed origins', () => {
     expect(
       run('/api/v1/scan-view', { origin: 'https://viewer.ayuva.local' }).next,
     ).toHaveBeenCalled();
+  });
+
+  it('lets the portal show a banner picture, but not send one from elsewhere', () => {
+    const image = '/api/v1/ads/images/6b336018ed251a52f55e1283';
+    const other = { 'sec-fetch-site': 'cross-site' };
+    expect(run(image, other).next).toHaveBeenCalled();
+    expect(run(image, other, 'POST').res.code).toBe(403);
+    expect(run('/api/v1/ads/active', other).res.code).toBe(403);
   });
 });
