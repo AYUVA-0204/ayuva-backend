@@ -59,6 +59,13 @@ const WIN_ANSI: Record<string, [number, number]> = {
 /** Characters with no WinAnsi glyph, rewritten before encoding. */
 const REWRITE: Record<string, string> = { '₹': 'Rs.', '→': '->', '←': '<-' };
 
+/** One signer of a document. */
+export interface SignatureBlock {
+  /** Who signed, then the small print under it. */
+  lines: string[];
+  image?: PdfJpeg;
+}
+
 /** A JPEG ready to embed: the raw file bytes plus what the PDF image dictionary needs. */
 export interface PdfJpeg {
   data: Buffer;
@@ -679,34 +686,51 @@ export class PdfBuilder {
    * right-aligned, and the signer's signature image above the rule if given.
    */
   signature(lines: string[], image?: PdfJpeg) {
+    return this.signatures([null, { lines, image }]);
+  }
+
+  /** Two signers side by side, their rules level; null leaves that half empty. */
+  signatures(
+    blocks: [left: SignatureBlock | null, right: SignatureBlock | null],
+  ) {
     const w = 220;
-    const x = this.margin + this.contentWidth - w;
-    const maxH = 44;
-    const imgH = image ? Math.min(maxH, (image.height * 160) / image.width) : 0;
-    this.ensure(30 + imgH + lines.length * 13);
+    const heightOf = (image?: PdfJpeg) =>
+      image ? Math.min(44, (image.height * 160) / image.width) : 0;
+    const imgH = Math.max(...blocks.map((b) => heightOf(b?.image)));
+    const rows = Math.max(...blocks.map((b) => b?.lines.length ?? 0));
+    this.ensure(30 + imgH + rows * 13);
     this.space(18);
-    if (image) {
-      const imgW = (image.width * imgH) / image.height;
-      const id = this.images.push(image);
-      this.raw(
-        `q ${n(imgW)} 0 0 ${n(imgH)} ${n(x)} ${n(PAGE_H - this.y - imgH)} cm /Im${id} Do Q`,
-      );
-      this.y += imgH + 2;
-    }
-    this.line(x, PAGE_H - this.y, x + w, PAGE_H - this.y, COLORS.ink, 0.75);
-    this.y += 4;
-    lines.forEach((l, i) => {
-      this.raw(
-        this.textOp(
-          l,
-          x,
-          PAGE_H - this.y - 10,
-          i === 0 ? 10 : 8.5,
-          i === 0 ? 'bold' : 'regular',
-          i === 0 ? COLORS.ink : COLORS.muted,
-        ),
-      );
-      this.y += i === 0 ? 14 : 12;
+    if (imgH) this.y += imgH + 2;
+    const rule = this.y;
+    blocks.forEach((b, side) => {
+      if (!b) return;
+      const x = this.margin + (side ? this.contentWidth - w : 0);
+      if (b.image) {
+        const h = heightOf(b.image);
+        const id = this.images.push(b.image);
+        this.raw(
+          `q ${n((b.image.width * h) / b.image.height)} 0 0 ${n(h)} ${n(x)} ${n(PAGE_H - rule + 2)} cm /Im${id} Do Q`,
+        );
+      }
+      this.line(x, PAGE_H - rule, x + w, PAGE_H - rule, COLORS.ink, 0.75);
+      let y = rule + 4;
+      b.lines.forEach((l, i) => {
+        const size = i === 0 ? 10 : 8.5;
+        const font = i === 0 ? 'bold' : 'regular';
+        this.raw(
+          this.textOp(
+            // A long line on the left would run into the other signer.
+            side ? l : this.fit(l, w + 20, size, font),
+            x,
+            PAGE_H - y - 10,
+            size,
+            font,
+            i === 0 ? COLORS.ink : COLORS.muted,
+          ),
+        );
+        y += i === 0 ? 14 : 12;
+      });
+      this.y = Math.max(this.y, y);
     });
     return this;
   }

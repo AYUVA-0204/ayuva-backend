@@ -26,6 +26,8 @@ import {
   RequestConsentDto,
   SignConsentDto,
 } from './dto/case-file.dto';
+import type { SignOtConsentDto } from './dto/ot.dto';
+import { operationName } from './ot-forms';
 import { PartnerCaseFileService } from './partner-case-file.service';
 import {
   AdmissionDocument,
@@ -33,13 +35,26 @@ import {
   PartnerAdmission,
 } from './schemas/admission.schema';
 import { ConsentDocument, PartnerConsent } from './schemas/case-file.schema';
+import { OtCase, OtCaseDocument, OtStatus } from './schemas/ot.schema';
+import { risksFor } from './surgical-risks';
 
 const SIGNATURE_MAX_BYTES = 300 * 1024;
 
+/** Refuses a missing or unusable signature image; `what` names it to the user. */
+export function checkSignature(
+  file: Express.Multer.File | undefined,
+  what: string,
+): asserts file is Express.Multer.File {
+  if (!file?.buffer?.length) throw new BadRequestException(`Add the ${what}`);
+  if (file.size > SIGNATURE_MAX_BYTES || !parseJpeg(file.buffer))
+    throw new BadRequestException(`The ${what} must be a JPEG under 300 KB`);
+}
+
 /**
  * Informed consent during a stay: signed on the ward's tablet or approved in
- * the patient's app. The wording shown is kept, and a signed form becomes a
- * timestamped PDF on the case file (and in the patient's vault).
+ * the patient's app; and the consent to an operation, signed on the theatre
+ * case with the surgeon. The wording shown is kept, and a signed form becomes
+ * a timestamped PDF on the case file (and in the patient's vault).
  */
 @Injectable()
 export class PartnerConsentsService {
@@ -51,6 +66,8 @@ export class PartnerConsentsService {
     @InjectModel(Provider.name)
     private readonly providerModel: Model<ProviderDocument>,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    @InjectModel(OtCase.name)
+    private readonly otCaseModel: Model<OtCaseDocument>,
     private readonly caseFile: PartnerCaseFileService,
     private readonly documents: PartnerDocumentsService,
     private readonly storage: StorageService,
@@ -129,13 +146,8 @@ export class PartnerConsentsService {
     file: Express.Multer.File | undefined,
   ) {
     const c = await this.load(actor, id, ['pending']);
-    if (!file?.buffer?.length)
-      throw new BadRequestException('Add the signature');
-    if (file.size > SIGNATURE_MAX_BYTES || !parseJpeg(file.buffer))
-      throw new BadRequestException(
-        'The signature must be a JPEG under 300 KB',
-      );
-    const a = await this.caseFile.loadOpen(actor, c.admissionId.toString());
+    checkSignature(file, 'signature');
+    const a = await this.caseFile.loadOpen(actor, c.admissionId!.toString());
     c.signerName = dto.signerName;
     c.relationship = dto.relationship;
     c.witnessName = dto.witnessName || actor.member.fullName;
@@ -144,30 +156,106 @@ export class PartnerConsentsService {
       'consent-signature.jpg',
       (a.patientId ?? a._id).toString(),
     );
-    await this.complete(c, a);
+    await this.complete(c, a.patientId);
     await this.caseFile.record(actor, a, `Consent signed: ${c.title}`);
     return this.view(c);
   }
 
+  /** The surgical consent sheet for this operation, before anyone signs it. */
+  sheetFor(actor: PartnerActor, ot: OtCaseDocument) {
+    const t = CONSENT_TEMPLATES.find((x) => x.key === 'surgery')!;
+    return {
+      title: t.title,
+      paragraphs: consentText(t, {
+        patient: ot.patientName,
+        hospital: actor.provider.name,
+        procedure: operationName(ot),
+      }),
+      risks: risksFor(ot.procedure, ot.anaesthesia),
+    };
+  }
+
+  /** The surgical consent, signed on this screen by the patient (or next of kin) and the surgeon. */
+  async signForCase(
+    actor: PartnerActor,
+    ot: OtCaseDocument,
+    dto: SignOtConsentDto,
+    signature: Express.Multer.File | undefined,
+    surgeonSignature: Express.Multer.File | undefined,
+  ) {
+    checkSignature(signature, "patient's or next of kin's signature");
+    checkSignature(surgeonSignature, "surgeon's signature");
+    const a = ot.admissionId
+      ? await this.admissionModel.findById(ot.admissionId).exec()
+      : null;
+    const patientId = ot.patientId ?? a?.patientId;
+    const save = (file: Express.Multer.File, name: string) =>
+      this.storage.upload(file.buffer, name, (patientId ?? ot._id).toString());
+    const sheet = this.sheetFor(actor, ot);
+    const c = new this.consentModel({
+      providerId: ot.providerId,
+      providerName: actor.provider.name,
+      admissionId: ot.admissionId,
+      admissionNo: ot.admissionNo,
+      otCaseId: ot._id,
+      otCaseNo: ot.caseNo,
+      patientId,
+      patientName: ot.patientName,
+      template: 'surgery',
+      title: sheet.title,
+      paragraphs: sheet.paragraphs,
+      procedure: operationName(ot),
+      risks: dto.risks,
+      method: 'tablet',
+      signerName: dto.signerName,
+      relationship: dto.relationship,
+      witnessName: dto.witnessName || undefined,
+      signatureRef: await save(signature, 'consent-signature.jpg'),
+      surgeonName: dto.surgeonName,
+      surgeonSignatureRef: await save(
+        surgeonSignature,
+        'consent-surgeon-signature.jpg',
+      ),
+      requestedAt: new Date(),
+      requestedByName: actor.member.fullName,
+    });
+    await this.complete(c, patientId);
+    if (a) await this.caseFile.record(actor, a, `Consent signed: ${c.title}`);
+    return c;
+  }
+
   async withdraw(actor: PartnerActor, id: string) {
     const c = await this.load(actor, id, ['pending', 'signed']);
-    const a = await this.caseFile.loadOpen(actor, c.admissionId.toString());
+    const a = c.admissionId
+      ? await this.caseFile.loadOpen(actor, c.admissionId.toString())
+      : null;
     c.status = 'withdrawn';
     c.decidedAt = new Date();
     await c.save();
-    await this.caseFile.record(actor, a, `Consent withdrawn: ${c.title}`);
+    // The operation can't go ahead on it any more, wherever it was withdrawn.
+    if (c.otCaseId)
+      await this.otCaseModel
+        .updateOne(
+          {
+            _id: c.otCaseId,
+            'consentForm.consentId': c._id,
+            status: {
+              $in: [OtStatus.SCHEDULED, OtStatus.PRE_OP, OtStatus.POSTPONED],
+            },
+          },
+          { $unset: { consentForm: 1, 'preOp.consent': 1 } },
+        )
+        .exec();
+    if (a)
+      await this.caseFile.record(actor, a, `Consent withdrawn: ${c.title}`);
     return this.view(c);
   }
 
   async pdf(actor: PartnerActor, id: string) {
     const c = await this.load(actor, id, ['signed', 'withdrawn']);
     return {
-      buffer: this.documents.consentPdf(
-        c,
-        actor.provider,
-        await this.documents.brand(actor.provider, c.signatureRef),
-      ),
-      fileName: `${c.title} ${c.admissionNo}.pdf`,
+      buffer: await this.documents.consentPdf(c, actor.provider),
+      fileName: `${c.title} ${c.admissionNo ?? c.otCaseNo}.pdf`,
     };
   }
 
@@ -202,7 +290,7 @@ export class PartnerConsentsService {
         throw new BadRequestException('Type your full name to sign');
       c.signerName = dto.signerName;
       c.relationship = 'self';
-      await this.complete(c, a);
+      await this.complete(c, a.patientId);
     } else {
       c.status = 'declined';
       c.decidedAt = new Date();
@@ -223,21 +311,20 @@ export class PartnerConsentsService {
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  private async complete(c: ConsentDocument, a: AdmissionDocument) {
+  private async complete(
+    c: ConsentDocument,
+    patientId: Types.ObjectId | undefined,
+  ) {
     c.status = 'signed';
     c.decidedAt = new Date();
     await c.save();
-    if (!a.patientId) return;
-    const provider = await this.providerModel.findById(a.providerId).exec();
+    if (!patientId) return;
+    const provider = await this.providerModel.findById(c.providerId).exec();
     if (!provider) return;
     const record = await this.documents.deliverToVault({
-      patientId: a.patientId,
-      buffer: this.documents.consentPdf(
-        c,
-        provider,
-        await this.documents.brand(provider, c.signatureRef),
-      ),
-      fileName: `${c.title} ${a.admissionNo} - ${provider.name}.pdf`,
+      patientId,
+      buffer: await this.documents.consentPdf(c, provider),
+      fileName: `${c.title} ${c.admissionNo ?? c.otCaseNo} - ${provider.name}.pdf`,
       type: MedicalRecordType.CERTIFICATE,
       providerName: provider.name,
       procedureType: c.title,
@@ -304,6 +391,7 @@ export class PartnerConsentsService {
       signerName: c.signerName ?? null,
       relationship: c.relationship ?? null,
       witnessName: c.witnessName ?? null,
+      surgeonName: c.surgeonName ?? null,
       requestedAt: c.requestedAt.toISOString(),
       requestedByName: c.requestedByName,
       decidedAt: c.decidedAt?.toISOString() ?? null,

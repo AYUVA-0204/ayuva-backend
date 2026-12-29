@@ -77,6 +77,80 @@ export class OtPreOp {
 }
 export const OtPreOpSchema = SchemaFactory.createForClass(OtPreOp);
 
+/** The signed consent this case is covered by, so the checklist can name the signers. */
+@Schema({ _id: false })
+export class OtConsentForm {
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'PartnerConsent', required: true })
+  consentId: Types.ObjectId;
+  @Prop({ required: true }) signerName: string;
+  // 'self' or how they're related to the patient.
+  @Prop({ required: true }) relationship: string;
+  @Prop({ required: true }) surgeonName: string;
+  @Prop({ required: true }) at: Date;
+}
+export const OtConsentFormSchema = SchemaFactory.createForClass(OtConsentForm);
+
+/** Where the surgeon marked the operation on the body outline (see sketch-templates.ts). */
+@Schema({ _id: false })
+export class OtSiteMark {
+  // body-front | body-back | head
+  @Prop({ required: true }) template: string;
+  /** Flat [x0, y0, x1, y1, …] in the outline's own space. */
+  @Prop({ type: [Number], required: true }) marks: number[];
+  @Prop({ required: true }) side: string;
+  @Prop({ trim: true }) note?: string;
+  @Prop({ required: true }) markedByName: string;
+  @Prop({ required: true }) at: Date;
+}
+export const OtSiteMarkSchema = SchemaFactory.createForClass(OtSiteMark);
+
+export const PAC_FITNESS = ['fit', 'precautions', 'not_fit'] as const;
+
+/** A pre-anaesthesia check, signed by the anaesthetist. */
+@Schema({ _id: false })
+export class OtPac {
+  @Prop({ required: true, min: 1, max: 5 }) asa: number;
+  @Prop({ required: true, min: 1, max: 4 }) mallampati: number;
+  @Prop({ required: true }) npoVerified: boolean;
+  /** Empty when the patient has none. */
+  @Prop({ type: [String], default: [] }) allergies: string[];
+  @Prop({ type: String, enum: PAC_FITNESS, required: true }) fitness: string;
+  @Prop({ trim: true }) notes?: string;
+  @Prop({ required: true }) anaesthetistName: string;
+  @Prop({ required: true }) signatureRef: string;
+  @Prop({ required: true }) at: Date;
+}
+export const OtPacSchema = SchemaFactory.createForClass(OtPac);
+
+/** One dose of the prophylactic antibiotic. */
+@Schema()
+export class OtAntibioticDose {
+  _id: Types.ObjectId;
+  @Prop({ required: true, trim: true }) name: string;
+  @Prop({ trim: true }) dose?: string;
+  @Prop({ required: true }) at: Date;
+  /** Hours until it is due again; missing when it isn't repeated in theatre. */
+  @Prop() redoseHours?: number;
+  @Prop() byName?: string;
+}
+export const OtAntibioticDoseSchema =
+  SchemaFactory.createForClass(OtAntibioticDose);
+
+/** Readings typed on the wall screen when no monitor is linked. */
+@Schema({ _id: false })
+export class OtVitals {
+  @Prop() hr?: number;
+  @Prop() systolic?: number;
+  @Prop() diastolic?: number;
+  @Prop() spo2?: number;
+  @Prop() etco2?: number;
+  @Prop() rr?: number;
+  @Prop() tempC?: number;
+  @Prop({ required: true }) at: Date;
+  @Prop() byName?: string;
+}
+export const OtVitalsSchema = SchemaFactory.createForClass(OtVitals);
+
 @Schema({ _id: false })
 export class OtConsumableEntry {
   @Prop({ type: SchemaTypes.ObjectId, ref: 'StockItem' })
@@ -205,6 +279,13 @@ export class OtCase {
   status: OtStatus;
 
   @Prop({ type: OtPreOpSchema, default: () => ({}) }) preOp: OtPreOp;
+  @Prop({ type: OtConsentFormSchema }) consentForm?: OtConsentForm;
+  @Prop({ type: OtSiteMarkSchema }) siteMark?: OtSiteMark;
+  /** Oldest first: a check done again doesn't replace the signed one before it. */
+  @Prop({ type: [OtPacSchema], default: [] }) pacs: OtPac[];
+  @Prop({ type: [OtAntibioticDoseSchema], default: [] })
+  antibiotics: OtAntibioticDose[];
+  @Prop({ type: [OtVitalsSchema], default: [] }) vitals: OtVitals[];
   @Prop({ type: OtSafetySchema, default: () => ({}) }) safety: OtSafety;
   @Prop({ type: OtTimesSchema, default: () => ({}) }) times: OtTimes;
   @Prop({ type: OtIntraOpSchema, default: () => ({}) }) intraOp?: OtIntraOp;

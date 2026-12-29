@@ -37,6 +37,10 @@ import {
   PartnerAdmission,
 } from '../hospital/schemas/admission.schema';
 import {
+  ConsentDocument,
+  PartnerConsent,
+} from '../hospital/schemas/case-file.schema';
+import {
   ConsultationNote,
   ConsultationNoteDocument,
   NoteStatus,
@@ -57,6 +61,7 @@ export type TimelineKind =
   | 'lab_result'
   | 'admission'
   | 'discharge'
+  | 'consent'
   | 'record';
 
 export interface TimelineEvent {
@@ -108,6 +113,8 @@ export class PartnerTimelineService {
     private readonly noteModel: Model<ConsultationNoteDocument>,
     @InjectModel(Prescription.name)
     private readonly rxModel: Model<PrescriptionDocument>,
+    @InjectModel(PartnerConsent.name)
+    private readonly consentModel: Model<ConsentDocument>,
     private readonly patients: PartnerPatientsService,
     private readonly audit: AuditLogService,
   ) {}
@@ -119,7 +126,7 @@ export class PartnerTimelineService {
     const canViewRecords = actor.permissions.includes(Perm.RECORDS_VIEW);
     const events: TimelineEvent[] = [];
 
-    const [appointments, notes, rxs, referrals, orders, admissions] =
+    const [appointments, notes, rxs, referrals, orders, admissions, consents] =
       await Promise.all([
         this.appointmentModel.find({ providerId, patientId: pid }).exec(),
         this.noteModel.find({ providerId, patientId: pid }).exec(),
@@ -138,6 +145,16 @@ export class PartnerTimelineService {
           .exec(),
         this.labOrderModel.find({ providerId, patientId: pid }).exec(),
         this.admissionModel.find({ providerId, patientId: pid }).exec(),
+        // The same people who may open the form.
+        actor.permissions.includes(Perm.WARDS_VIEW)
+          ? this.consentModel
+              .find({
+                providerId,
+                patientId: pid,
+                status: { $in: ['signed', 'withdrawn'] },
+              })
+              .exec()
+          : [],
       ]);
 
     const slots = await this.slotModel
@@ -249,11 +266,27 @@ export class PartnerTimelineService {
       }
     }
 
+    for (const c of consents) {
+      events.push({
+        id: `con_${c.id}`,
+        kind: 'consent',
+        at: (c.decidedAt ?? c.requestedAt).toISOString(),
+        title: c.title,
+        detail: [c.procedure, c.signerName ? `signed by ${c.signerName}` : '']
+          .filter(Boolean)
+          .join(' · '),
+        status: c.status,
+        source: 'organisation',
+        link: { type: 'consent', id: c.id },
+      });
+    }
+
     // Vault records the patient has shared, resolved live from every active grant.
     const grants = await this.patients.activeGrants(providerId, pid);
     const sharedRecordIds: Types.ObjectId[] = [];
     if (canViewRecords && grants.length) {
-      const seen = new Set<string>();
+      // The patient's own copy of a consent already listed above.
+      const seen = new Set(consents.map((c) => c.vaultRecordId?.toString()));
       for (const g of grants) {
         const records = await this.recordModel
           .find(grantRecordFilter(g))

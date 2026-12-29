@@ -240,6 +240,7 @@ import {
   OtRoomSchema,
 } from './hospital/schemas/ot.schema';
 import { PartnerOtService } from './hospital/partner-ot.service';
+import { PartnerOtChartsService } from './hospital/partner-ot-charts.service';
 import { PartnerOtController } from './hospital/partner-ot.controller';
 import {
   LisSample,
@@ -597,6 +598,7 @@ import {
     PartnerAssetTrackingService,
     PartnerErService,
     PartnerOtService,
+    PartnerOtChartsService,
     PartnerLisService,
     PartnerLabValuesService,
     PartnerSafetyService,

@@ -1,7 +1,13 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  PartialType,
+  PickType,
+} from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -19,14 +25,27 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { OptionalDepartment } from '../../departments/department.dto';
+import { SITE_TEMPLATES } from '../ot-forms';
 import {
   ANAESTHESIA_TYPES,
   OT_PRIORITIES,
   OT_SIDES,
+  PAC_FITNESS,
 } from '../schemas/ot.schema';
+import { RecordVitalsDto } from './telemetry.dto';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
+
+/** Forms sent with a signature are multipart, so booleans arrive as text and a list of one as a single value. */
+const toBool = ({ value }: { value: unknown }) =>
+  value === undefined ? undefined : value === true || value === 'true';
+const toList = ({ value }: { value: unknown }) =>
+  value === undefined
+    ? undefined
+    : (Array.isArray(value) ? value : [value]).map((v: unknown) =>
+        typeof v === 'string' ? v.trim() : v,
+      );
 
 export const OT_ROOM_TYPES = [
   'general',
@@ -338,6 +357,174 @@ export class OtIntraOpDto {
   @MaxLength(120)
   bloodUnitsNote?: string;
 }
+
+/** The surgical consent sheet, sent with both signature images. */
+export class SignOtConsentDto {
+  @ApiProperty({ description: 'The operation as the sheet named it' })
+  @IsString()
+  @MaxLength(160)
+  procedure: string;
+  @ApiProperty({ enum: OT_SIDES }) @IsIn(OT_SIDES) side: string;
+  @ApiProperty({ type: [String], description: 'The risks that were explained' })
+  @Transform(toList)
+  @IsArray()
+  @ArrayMinSize(1, { message: 'List the risks that were explained' })
+  @ArrayMaxSize(40)
+  @IsString({ each: true })
+  @MinLength(2, { each: true })
+  @MaxLength(250, { each: true })
+  risks: string[];
+  @ApiProperty({ description: 'The patient or next of kin who signed' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  signerName: string;
+  @ApiProperty({ example: 'self' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  relationship: string;
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  surgeonName: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(120)
+  witnessName?: string;
+}
+
+export class OtSiteMarkDto {
+  @ApiProperty({ enum: SITE_TEMPLATES })
+  @IsIn(SITE_TEMPLATES)
+  template: string;
+  @ApiProperty({
+    type: [Number],
+    description: 'Flat [x0, y0, x1, y1, …] on the 400 × 500 body outline',
+  })
+  @IsArray()
+  @ArrayMinSize(2, { message: 'Mark the site on the diagram' })
+  @ArrayMaxSize(24)
+  @IsNumber({ maxDecimalPlaces: 1 }, { each: true })
+  @Min(0, { each: true })
+  @Max(500, { each: true })
+  marks: number[];
+  @ApiProperty({
+    enum: OT_SIDES,
+    description: 'The booked side the surgeon checked the marks against',
+  })
+  @IsIn(OT_SIDES)
+  side: string;
+  @ApiProperty({ example: 'Dr Rao' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  markedByName: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}
+
+/** The pre-anaesthesia check, sent with the anaesthetist's signature image. */
+export class SignOtPacDto {
+  @ApiProperty({ minimum: 1, maximum: 5, description: 'ASA grade I to V' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  asa: number;
+  @ApiProperty({ minimum: 1, maximum: 4, description: 'Mallampati I to IV' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  mallampati: number;
+  @ApiProperty({ description: 'Fasting (NPO) checked with the patient' })
+  @Transform(toBool)
+  @IsBoolean()
+  npoVerified: boolean;
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @Transform(toList)
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MinLength(2, { each: true })
+  @MaxLength(100, { each: true })
+  allergies?: string[];
+  @ApiPropertyOptional({ description: 'The patient was asked and has none' })
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  noKnownAllergies?: boolean;
+  @ApiProperty({ enum: PAC_FITNESS }) @IsIn(PAC_FITNESS) fitness: string;
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(1000)
+  notes?: string;
+  @ApiProperty()
+  @Transform(trim)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(120)
+  anaesthetistName: string;
+}
+
+export class OtAntibioticDto {
+  @ApiProperty({ example: 'Cefazolin' })
+  @Transform(trim)
+  @IsString()
+  @MinLength(3)
+  @MaxLength(80)
+  name: string;
+  @ApiPropertyOptional({ example: '2 g IV' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(60)
+  dose?: string;
+  @ApiPropertyOptional({ description: 'When it was given; default now' })
+  @IsOptional()
+  @IsISO8601()
+  at?: string;
+  @ApiPropertyOptional({
+    description: "Hours until the next dose; leave out if it isn't repeated",
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 1 })
+  @Min(0.5)
+  @Max(24)
+  redoseHours?: number;
+  @ApiPropertyOptional({
+    description: 'The allergy warning was read and it is given anyway',
+  })
+  @IsOptional()
+  @IsBoolean()
+  allergyConfirmed?: boolean;
+}
+
+/** Readings typed on the wall screen, within the same limits as the ward chart. */
+export class OtVitalsDto extends PickType(RecordVitalsDto, [
+  'hr',
+  'systolic',
+  'diastolic',
+  'spo2',
+  'etco2',
+  'rr',
+  'tempC',
+] as const) {}
 
 export class OtCasesQueryDto {
   @ApiProperty() @IsISO8601() from: string;

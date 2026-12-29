@@ -38,6 +38,8 @@ import { LabResultDocument } from '../lab/schemas/lab-result.schema';
 import { AdmissionDocument } from '../hospital/schemas/admission.schema';
 import type { CaseFile } from '../hospital/partner-case-file.service';
 import type { ConsentDocument } from '../hospital/schemas/case-file.schema';
+import type { OtCaseDocument } from '../hospital/schemas/ot.schema';
+import { operationName } from '../hospital/ot-forms';
 import type { LisSampleDocument } from '../hospital/schemas/lis-sample.schema';
 import { ReferralDocument } from '../referrals/schemas/referral.schema';
 import { nablLine } from './partner-letterhead.service';
@@ -50,7 +52,7 @@ import {
 /** Resolved letterhead assets (the logo is read from storage once per document). */
 export interface DocBrand {
   logo?: PdfJpeg;
-  /** The prescriber's signature image (prescriptions only). */
+  /** The signer's signature image (the prescriber's on a prescription). */
   signature?: PdfJpeg;
 }
 
@@ -163,16 +165,20 @@ export class PartnerDocumentsService {
         );
       }
     }
-    if (signatureRef) {
-      try {
-        const signature = parseJpeg(await this.storage.read(signatureRef));
-        if (signature) out.signature = signature;
-      } catch (err) {
-        // The slip still carries the typed signature lines and the hash.
-        this.logger.warn(`Signature image unreadable: ${String(err)}`);
-      }
-    }
+    const signature = await this.signatureImage(signatureRef);
+    if (signature) out.signature = signature;
     return out;
+  }
+
+  private async signatureImage(ref?: string): Promise<PdfJpeg | undefined> {
+    if (!ref) return undefined;
+    try {
+      return parseJpeg(await this.storage.read(ref)) ?? undefined;
+    } catch (err) {
+      // The document still carries the typed signature lines.
+      this.logger.warn(`Signature image unreadable: ${String(err)}`);
+      return undefined;
+    }
   }
 
   /** An encrypted file this service's documents reference (e.g. a signature image). */
@@ -699,23 +705,29 @@ export class PartnerDocumentsService {
   }
 
   /** The signed form as it was shown, with who signed, how and when. */
-  consentPdf(
+  async consentPdf(
     c: ConsentDocument,
     provider: ProviderDocument,
-    brand?: DocBrand,
-  ): Buffer {
-    const pdf = this.head(
-      new PdfBuilder({ title: c.title }),
-      provider,
-      brand,
-      { label: 'Consent form', right: c.admissionNo },
-    )
+  ): Promise<Buffer> {
+    const brand = await this.brand(provider, c.signatureRef);
+    const pdf = this.head(new PdfBuilder({ title: c.title }), provider, brand, {
+      label: 'Consent form',
+      right: c.admissionNo ?? c.otCaseNo ?? '',
+    })
       .keyValues(
         [
           ['Patient', c.patientName],
-          ['Admission', c.admissionNo],
+          ...(c.admissionNo
+            ? ([['Admission', c.admissionNo]] as [string, string][])
+            : []),
+          ...(c.otCaseNo
+            ? ([['Theatre case', c.otCaseNo]] as [string, string][])
+            : []),
           ...(c.procedure
             ? ([['Procedure', c.procedure]] as [string, string][])
+            : []),
+          ...(c.surgeonName
+            ? ([['Surgeon', c.surgeonName]] as [string, string][])
             : []),
           ['Asked by', c.requestedByName],
         ],
@@ -723,23 +735,117 @@ export class PartnerDocumentsService {
       )
       .heading(c.title);
     for (const p of c.paragraphs) pdf.text(p, { gapAfter: 8 });
+    if (c.risks?.length) {
+      pdf.heading('Risks explained');
+      for (const r of c.risks) pdf.text(`•  ${r}`, { gapAfter: 3 });
+    }
     if (c.status === 'withdrawn')
       pdf.text(`WITHDRAWN on ${fmtDateTime(c.decidedAt)}`, {
         font: 'bold',
         color: [0.75, 0.2, 0.15],
       });
-    pdf.signature(
-      [
+    const signed = c.status === 'signed' ? [fmtDateTime(c.decidedAt)] : [];
+    const signer = {
+      lines: [
         `${c.signerName ?? ''}${c.relationship && c.relationship !== 'self' ? ` (${c.relationship} of the patient)` : ''}`,
         c.method === 'app'
           ? 'Signed in the patient’s Ayuva app'
-          : 'Signed on the ward tablet',
-        ...(c.status === 'signed' ? [fmtDateTime(c.decidedAt)] : []),
+          : c.otCaseNo
+            ? 'Signed on the hospital’s screen'
+            : 'Signed on the ward tablet',
+        ...signed,
         ...(c.witnessName ? [`Witness: ${c.witnessName}`] : []),
       ],
-      brand?.signature,
-    );
-    return this.foot(pdf, provider)
+      image: brand.signature,
+    };
+    if (c.surgeonName)
+      pdf
+        .text(
+          'Surgeon: I have explained this operation, its risks and the other options to the person signing, and answered their questions.',
+          { gapAfter: 4 },
+        )
+        .signatures([
+          signer,
+          {
+            lines: [c.surgeonName, 'Surgeon', ...signed],
+            image: await this.signatureImage(c.surgeonSignatureRef),
+          },
+        ]);
+    else pdf.signature(signer.lines, signer.image);
+    return this.foot(pdf.space(8), provider)
+      .footer('Issued by the treating hospital via Ayuva Partner Portal.')
+      .build();
+  }
+
+  /** What was signed before an operation: the marked site and the pre-anaesthesia check. */
+  async preOpPdf(c: OtCaseDocument, provider: ProviderDocument) {
+    const pac = c.pacs?.at(-1);
+    const brand = await this.brand(provider, pac?.signatureRef);
+    const pdf = this.head(
+      new PdfBuilder({ title: `Pre-op record ${c.caseNo}` }),
+      provider,
+      brand,
+      { label: 'Pre-op record', right: c.caseNo },
+    ).keyValues([
+      [
+        'Patient',
+        [c.patientName, c.age !== undefined ? `${c.age} y` : '', c.gender]
+          .filter(Boolean)
+          .join(', '),
+      ],
+      ['Admission', c.admissionNo ?? 'Day care'],
+      ['Procedure', operationName(c)],
+      ['Theatre', `${c.roomName}, ${fmtDateTime(c.start)}`],
+      ['Surgeon', c.surgeon.name],
+      ['Anaesthetist', c.anaesthetist?.name ?? '—'],
+    ]);
+    if (c.siteMark) {
+      const m = c.siteMark;
+      const t = SKETCH_TEMPLATES.find((x) => x.id === m.template);
+      pdf.heading('Operative site').drawings(
+        [
+          {
+            caption: `Marked by ${m.markedByName}, ${fmtDateTime(m.at)}`,
+            paths: [
+              ...(t?.lines ?? []).map((l) => ({
+                ...l,
+                color: OUTLINE,
+                width: 1.4,
+              })),
+              ...siteCrosses(m.marks).map((points) => ({
+                points,
+                color: [0.86, 0.08, 0.24] as Rgb,
+                width: 4,
+              })),
+            ],
+            labels: t?.labels ?? [],
+          },
+        ],
+        SKETCH_W,
+        SKETCH_H,
+      );
+      if (m.note) pdf.text(m.note);
+    }
+    if (pac) {
+      const roman = ['', 'I', 'II', 'III', 'IV', 'V'];
+      pdf.heading('Pre-anaesthesia check').keyValues([
+        ['ASA grade', roman[pac.asa]],
+        ['Mallampati (airway)', roman[pac.mallampati]],
+        ['Fasting (NPO)', pac.npoVerified ? 'Verified' : 'Not verified yet'],
+        ['Allergies', pac.allergies.join(', ') || 'None known'],
+        ['Fitness for anaesthesia', PAC_FITNESS_LABEL[pac.fitness]],
+        [
+          'Anaesthesia planned',
+          c.anaesthesia.replace(/^./, (x) => x.toUpperCase()),
+        ],
+      ]);
+      if (pac.notes) pdf.text(pac.notes);
+      pdf.signature(
+        [pac.anaesthetistName, 'Anaesthetist', fmtDateTime(pac.at)],
+        brand.signature,
+      );
+    }
+    return this.foot(pdf.space(8), provider)
       .footer('Issued by the treating hospital via Ayuva Partner Portal.')
       .build();
   }
@@ -2074,6 +2180,23 @@ export class PartnerDocumentsService {
 }
 
 const OUTLINE: Rgb = [0.6, 0.65, 0.68];
+
+const PAC_FITNESS_LABEL: Record<string, string> = {
+  fit: 'Fit',
+  precautions: 'Fit, with precautions',
+  not_fit: 'NOT FIT',
+};
+
+/** A cross at each marked point, as pairs of short lines. */
+const siteCrosses = (marks: number[]) => {
+  const r = 9;
+  const out: number[][] = [];
+  for (let i = 0; i + 1 < marks.length; i += 2) {
+    const [x, y] = [marks[i], marks[i + 1]];
+    out.push([x - r, y - r, x + r, y + r], [x + r, y - r, x - r, y + r]);
+  }
+  return out;
+};
 
 /** "3 days", "2 vials", "1 day"; plain "2" for items sold "each". */
 function qtyWithUnit(quantity: number, unit: string): string {
