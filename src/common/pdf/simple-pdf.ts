@@ -10,7 +10,16 @@
 import { deflateSync, inflateSync } from 'node:zlib';
 
 export type Rgb = [number, number, number];
-type FontKey = 'regular' | 'bold' | 'italic';
+type FontKey =
+  'regular' | 'bold' | 'italic' | 'serif' | 'serifBold' | 'mono' | 'monoBold';
+
+/** Typefaces a letterhead can be set in: Helvetica, Times or Courier. */
+export const LETTERHEAD_FONTS = ['sans', 'serif', 'mono'] as const;
+export type LetterheadFont = (typeof LETTERHEAD_FONTS)[number];
+export const LETTERHEAD_SIZES = ['S', 'M', 'L'] as const;
+export type LetterheadSize = (typeof LETTERHEAD_SIZES)[number];
+export const LOGO_ALIGNMENTS = ['left', 'center', 'right'] as const;
+export type LogoAlignment = (typeof LOGO_ALIGNMENTS)[number];
 
 const PAGE_W = 595.28; // A4
 const PAGE_H = 841.89;
@@ -35,6 +44,53 @@ const HELVETICA_BOLD = [
   556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556,
   500, 389, 280, 389, 584,
 ];
+
+// Times-Roman / Times-Bold, for letterheads set in a serif face.
+const TIMES = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250,
+  278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564,
+  564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611,
+  889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333,
+  278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278,
+  500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500,
+  444, 480, 200, 480, 541,
+];
+const TIMES_BOLD = [
+  250, 333, 555, 500, 500, 1000, 833, 278, 333, 333, 500, 570, 250, 333, 250,
+  278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 333, 333, 570, 570,
+  570, 500, 930, 722, 667, 722, 722, 667, 611, 778, 778, 389, 500, 778, 667,
+  944, 722, 778, 611, 778, 722, 556, 667, 722, 722, 1000, 722, 722, 667, 333,
+  278, 333, 581, 500, 333, 500, 556, 444, 556, 444, 333, 500, 556, 278, 333,
+  556, 278, 833, 556, 500, 556, 556, 444, 389, 333, 556, 500, 722, 500, 500,
+  444, 394, 220, 394, 520,
+];
+/** Every Courier character is this wide. */
+const COURIER_WIDTH = 600;
+
+const LETTERHEAD_FACE: Record<LetterheadFont, [FontKey, FontKey]> = {
+  sans: ['regular', 'bold'],
+  serif: ['serif', 'serifBold'],
+  mono: ['mono', 'monoBold'],
+};
+const LETTERHEAD_SCALE: Record<LetterheadSize, number> = {
+  S: 0.88,
+  M: 1,
+  L: 1.15,
+};
+
+/** Each font's name in the page resources, with its standard-14 name and metrics (null: fixed width). */
+const FONTS: Record<
+  FontKey,
+  { ref: string; base: string; widths: number[] | null }
+> = {
+  regular: { ref: 'F1', base: 'Helvetica', widths: HELVETICA },
+  bold: { ref: 'F2', base: 'Helvetica-Bold', widths: HELVETICA_BOLD },
+  italic: { ref: 'F3', base: 'Helvetica-Oblique', widths: HELVETICA },
+  serif: { ref: 'F4', base: 'Times-Roman', widths: TIMES },
+  serifBold: { ref: 'F5', base: 'Times-Bold', widths: TIMES_BOLD },
+  mono: { ref: 'F6', base: 'Courier', widths: null },
+  monoBold: { ref: 'F7', base: 'Courier-Bold', widths: null },
+};
 
 // Unicode → WinAnsi byte for the characters clinical text commonly uses.
 const WIN_ANSI: Record<string, [number, number]> = {
@@ -203,6 +259,11 @@ export interface LetterheadOptions {
   right?: string;
   logo?: PdfJpeg;
   accent?: Rgb;
+  font?: LetterheadFont;
+  size?: LetterheadSize;
+  /** Colour of the lines under the name. */
+  textColor?: Rgb;
+  logoAlign?: LogoAlignment;
 }
 
 export interface TextOptions {
@@ -260,52 +321,75 @@ export class PdfBuilder {
   }
 
   /**
-   * Organisation letterhead on a white page: optional logo on the left, the
-   * name and detail lines beside it, the document reference on the right and a
-   * coloured rule underneath. Call it first, instead of `banner`.
+   * Organisation letterhead on a white page: optional logo (left, right, or
+   * centred above the name), the name and detail lines, the document reference
+   * on the right and a coloured rule underneath. Call it first, instead of `banner`.
    */
   letterhead(o: LetterheadOptions) {
     const accent = o.accent ?? COLORS.brand;
+    const [face, faceBold] = LETTERHEAD_FACE[o.font ?? 'sans'];
+    const scale = LETTERHEAD_SCALE[o.size ?? 'M'];
+    const align = o.logoAlign ?? 'left';
+    const centred = align === 'center';
     const top = PAGE_H - this.margin + 8;
     const maxLogoH = 56;
     const maxLogoW = 120;
     let textX = this.margin;
+    let rightEdge = PAGE_W - this.margin;
+    let textTop = top;
     let height = 0;
     if (o.logo) {
-      const scale = Math.min(maxLogoW / o.logo.width, maxLogoH / o.logo.height);
-      const w = o.logo.width * scale;
-      const h = o.logo.height * scale;
-      const id = this.images.push(o.logo);
-      this.raw(
-        `q ${n(w)} 0 0 ${n(h)} ${n(this.margin)} ${n(top - h)} cm /Im${id} Do Q`,
+      const fitted = Math.min(
+        maxLogoW / o.logo.width,
+        maxLogoH / o.logo.height,
       );
-      textX = this.margin + w + 14;
+      const w = o.logo.width * fitted;
+      const h = o.logo.height * fitted;
+      const x = centred
+        ? (PAGE_W - w) / 2
+        : align === 'right'
+          ? rightEdge - w
+          : this.margin;
+      const id = this.images.push(o.logo);
+      this.raw(`q ${n(w)} 0 0 ${n(h)} ${n(x)} ${n(top - h)} cm /Im${id} Do Q`);
+      if (centred) textTop = top - h - 6;
+      else if (align === 'right') rightEdge = x - 14;
+      else textX = this.margin + w + 14;
       height = h;
     }
     const rightW = o.right ? this.measure(o.right, 10, 'bold') + 20 : 0;
-    const room = PAGE_W - this.margin - textX - rightW;
-    let ty = top - 15;
+    // Centred text keeps clear of the reference on both sides, so it stays in the middle.
+    const room = centred
+      ? this.contentWidth - rightW * 2
+      : rightEdge - textX - rightW;
+    const place = (text: string, size: number, font: FontKey) =>
+      centred ? (PAGE_W - this.measure(text, size, font)) / 2 : textX;
+    const titleSize = 17 * scale;
+    let ty = textTop - 15 * scale;
+    const title = this.fit(o.title, room, titleSize, faceBold);
     this.raw(
       this.textOp(
-        this.fit(o.title, room, 17, 'bold'),
-        textX,
+        title,
+        place(title, titleSize, faceBold),
         ty,
-        17,
-        'bold',
+        titleSize,
+        faceBold,
         accent,
       ),
     );
-    // Up to five detail lines: tagline, address, contact, registration, NABL.
-    for (const line of (o.lines ?? []).filter(Boolean).slice(0, 5)) {
-      ty -= 12.5;
+    // Up to five detail lines: tagline, address, contact, registration, accreditation.
+    const lineSize = 8.5 * scale;
+    for (const detail of (o.lines ?? []).filter(Boolean).slice(0, 5)) {
+      ty -= 12.5 * scale;
+      const line = this.fit(detail, room, lineSize, face);
       this.raw(
         this.textOp(
-          this.fit(line, room, 8.5, 'regular'),
-          textX,
+          line,
+          place(line, lineSize, face),
           ty,
-          8.5,
-          'regular',
-          COLORS.muted,
+          lineSize,
+          face,
+          o.textColor ?? COLORS.muted,
         ),
       );
     }
@@ -313,7 +397,7 @@ export class PdfBuilder {
       this.raw(
         this.textOp(
           o.right,
-          PAGE_W - this.margin - (rightW - 20),
+          rightEdge - (rightW - 20),
           top - 15,
           10,
           'bold',
@@ -788,31 +872,35 @@ export class PdfBuilder {
 
     const objects: string[] = [];
     const pageIds: number[] = [];
-    // 1 catalog, 2 pages, 3-5 fonts, 6 info; pages start at 7 (page, content pairs).
-    this.pages.forEach((_, i) => pageIds.push(7 + i * 2));
-    const imageBase = 7 + this.pages.length * 2;
+    // 1 catalog, 2 pages, 3 info, then the fonts; pages follow (page, content pairs).
+    const fonts = Object.values(FONTS);
+    const fontBase = 4;
+    const pageBase = fontBase + fonts.length;
+    this.pages.forEach((_, i) => pageIds.push(pageBase + i * 2));
+    const imageBase = pageBase + this.pages.length * 2;
     const xobjects = this.images.length
       ? ` /XObject << ${this.images.map((_, k) => `/Im${k + 1} ${imageBase + k} 0 R`).join(' ')} >>`
       : '';
     objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
     objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${total} >>`;
-    objects[3] =
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
-    objects[4] =
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
-    objects[5] =
-      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>';
+    fonts.forEach((f, i) => {
+      objects[fontBase + i] =
+        `<< /Type /Font /Subtype /Type1 /BaseFont /${f.base} /Encoding /WinAnsiEncoding >>`;
+    });
+    const fontRefs = fonts
+      .map((f, i) => `/${f.ref} ${fontBase + i} 0 R`)
+      .join(' ');
     const now = new Date();
     const stamp = `D:${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
-    objects[6] = `<< /Producer (${this.encode('Ayuva')}) /Title (${this.encode(this.opts.title ?? 'Ayuva document')}) /CreationDate (${stamp}) >>`;
+    objects[3] = `<< /Producer (${this.encode('Ayuva')}) /Title (${this.encode(this.opts.title ?? 'Ayuva document')}) /CreationDate (${stamp}) >>`;
 
     const streams: Buffer[] = [];
     this.pages.forEach((ops, i) => {
-      const pageId = 7 + i * 2;
+      const pageId = pageBase + i * 2;
       const contentId = pageId + 1;
       objects[pageId] =
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] ` +
-        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>${xobjects} >> /Contents ${contentId} 0 R >>`;
+        `/Resources << /Font << ${fontRefs} >>${xobjects} >> /Contents ${contentId} 0 R >>`;
       streams[contentId] = Buffer.from(ops.join('\n'), 'latin1');
     });
 
@@ -860,7 +948,7 @@ export class PdfBuilder {
     let xref = `xref\n0 ${count}\n0000000000 65535 f\r\n`;
     for (let id = 1; id < count; id++)
       xref += `${String(offsets[id]).padStart(10, '0')} 00000 n\r\n`;
-    xref += `trailer\n<< /Size ${count} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+    xref += `trailer\n<< /Size ${count} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
     push(Buffer.from(xref, 'latin1'));
     return Buffer.concat(chunks);
   }
@@ -925,13 +1013,14 @@ export class PdfBuilder {
     font: FontKey,
     color: Rgb,
   ) {
-    const f = font === 'bold' ? 'F2' : font === 'italic' ? 'F3' : 'F1';
-    return `BT /${f} ${n(size)} Tf ${rgb(color)} rg ${n(x)} ${n(y)} Td (${this.encode(text)}) Tj ET`;
+    return `BT /${FONTS[font].ref} ${n(size)} Tf ${rgb(color)} rg ${n(x)} ${n(y)} Td (${this.encode(text)}) Tj ET`;
   }
 
   /** Text width in points. */
   measure(text: string, size: number, font: FontKey): number {
-    const table = font === 'bold' ? HELVETICA_BOLD : HELVETICA;
+    const table = FONTS[font].widths;
+    if (!table)
+      return ([...normalise(text)].length * COURIER_WIDTH * size) / 1000;
     let w = 0;
     for (const ch of normalise(text)) {
       const code = ch.charCodeAt(0);

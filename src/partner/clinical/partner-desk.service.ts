@@ -157,10 +157,46 @@ export class PartnerDeskService {
       }
     }
 
+    const { patientId, hospitalNo, registeredAt } = await this.createRecord(
+      actor,
+      {
+        fullName,
+        phone,
+        dob,
+        age: dto.age,
+        gender: dto.gender,
+        address: dto.address,
+        emergencyName: dto.emergencyName,
+        emergencyPhone: dto.emergencyPhone,
+      },
+    );
+    return {
+      patientId: patientId.toString(),
+      fullName,
+      hospitalNo,
+      registeredAt: registeredAt.toISOString(),
+    };
+  }
+
+  /** The account without a sign-in, its basics and its hospital number. */
+  private async createRecord(
+    actor: PartnerActor,
+    p: {
+      fullName: string;
+      phone?: string;
+      dob?: Date;
+      age?: number;
+      gender?: string;
+      address?: string;
+      emergencyName?: string;
+      emergencyPhone?: string;
+    },
+  ) {
+    const org = actor.provider._id;
     const id = new Types.ObjectId();
     const user = await this.userModel.create({
       _id: id,
-      fullName,
+      fullName: p.fullName,
       // A placeholder that can never receive mail: desk records don't sign in.
       email: `desk-${id.toString()}@patients.ayuva.invalid`,
       role: UserRole.PATIENT,
@@ -176,12 +212,15 @@ export class PartnerDeskService {
         acceptedAt: new Date(),
       },
     });
-    await this.profileModel.create({
-      userId: user._id,
-      ...(dob && { dateOfBirth: dob }),
-      age: patientAge({ dateOfBirth: dob, age: dto.age }).age ?? dto.age ?? 0,
-      gender: dto.gender,
-    });
+    // An emergency walk-in's age or sex may not be known yet: no profile, rather than a made-up one.
+    const age = patientAge({ dateOfBirth: p.dob, age: p.age }).age ?? p.age;
+    if (age !== undefined && p.gender)
+      await this.profileModel.create({
+        userId: user._id,
+        ...(p.dob && { dateOfBirth: p.dob }),
+        age,
+        gender: p.gender,
+      });
     const hospitalNo = await this.nextHospitalNo(actor);
     const now = new Date();
     await this.intakeModel.create({
@@ -189,11 +228,11 @@ export class PartnerDeskService {
       patientId: user._id,
       source: 'desk',
       hospitalNo,
-      phone,
-      address: dto.address?.trim() || undefined,
-      emergencyName: dto.emergencyName?.trim() || undefined,
-      emergencyPhone: dto.emergencyPhone
-        ? normPhone(dto.emergencyPhone)
+      phone: p.phone,
+      address: p.address?.trim() || undefined,
+      emergencyName: p.emergencyName?.trim() || undefined,
+      emergencyPhone: p.emergencyPhone
+        ? normPhone(p.emergencyPhone)
         : undefined,
       scannedByMemberId: actor.member._id,
       scannedByName: actor.member.fullName,
@@ -206,12 +245,49 @@ export class PartnerDeskService {
       targetId: user.id,
       metadata: { providerId: org.toString(), via: 'desk', hospitalNo },
     });
-    return {
-      patientId: user.id,
+    return { patientId: user._id, hospitalNo, registeredAt: now };
+  }
+
+  /**
+   * The patient record behind a walk-in typed in at admission, emergency or
+   * booking, so they're in Patients & Timeline straight away. The same name on
+   * the same phone is the same person; anyone else gets a new desk record.
+   */
+  async ensureRecord(
+    actor: PartnerActor,
+    who: { fullName: string; phone?: string; age?: number; gender?: string },
+  ): Promise<{ patientId: Types.ObjectId; created: boolean }> {
+    const org = actor.provider._id;
+    const fullName = who.fullName.trim().replace(/\s+/g, ' ');
+    const phone = who.phone?.trim() ? normPhone(who.phone) : undefined;
+    if (phone) {
+      const same = await this.intakeModel
+        .find({ providerId: org, phone })
+        .select('patientId')
+        .lean()
+        .exec();
+      const people = same.length
+        ? await this.userModel
+            .find({
+              _id: { $in: same.map((s) => s.patientId) },
+              mergedIntoId: { $exists: false },
+            })
+            .select('fullName')
+            .lean()
+            .exec()
+        : [];
+      const known = people.find(
+        (p) => p.fullName.trim().toLowerCase() === fullName.toLowerCase(),
+      );
+      if (known) return { patientId: known._id, created: false };
+    }
+    const { patientId } = await this.createRecord(actor, {
       fullName,
-      hospitalNo,
-      registeredAt: now.toISOString(),
-    };
+      phone,
+      age: who.age,
+      gender: who.gender,
+    });
+    return { patientId, created: true };
   }
 
   /**

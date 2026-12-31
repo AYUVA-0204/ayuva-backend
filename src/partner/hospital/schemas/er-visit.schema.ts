@@ -36,6 +36,10 @@ export class ErVitals {
   @Prop() spo2?: number;
   @Prop() temp?: number;
   @Prop() gcs?: number;
+  // Eye, verbal and motor responses, when the total was scored from them.
+  @Prop() gcsE?: number;
+  @Prop() gcsV?: number;
+  @Prop() gcsM?: number;
   @Prop() pain?: number;
   @Prop() glucose?: number;
 }
@@ -66,6 +70,11 @@ export class ErMlc {
   @Prop({ trim: true }) mlcNo?: string;
   @Prop({ trim: true }) policeStation?: string;
   @Prop() informedAt?: Date;
+  // The constable who took the intimation, and the station's daily-diary (DD) entry.
+  @Prop({ trim: true }) constable?: string;
+  @Prop({ trim: true }) ddNo?: string;
+  // Injuries as examined, written by whoever triages or treats.
+  @Prop({ trim: true }) injuries?: string;
 }
 export const ErMlcSchema = SchemaFactory.createForClass(ErMlc);
 

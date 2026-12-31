@@ -17,6 +17,8 @@ import { PartnerNotifierService } from '../notify/partner-notifier.service';
 import { PartnerTrigger } from '../notify/partner-triggers';
 import { PartnerDocumentsService } from '../documents/partner-documents.service';
 import { PartnerPatientsService } from '../clinical/partner-patients.service';
+import { PartnerDeskService } from '../clinical/partner-desk.service';
+import { PartnerSafetyService } from '../clinical/partner-safety.service';
 import {
   MemberStatus,
   PartnerMember,
@@ -33,6 +35,7 @@ import {
   AdmissionStatus,
   PartnerAdmission,
 } from './schemas/admission.schema';
+import { dayKey } from './clock';
 import { PartnerCapacityService } from './partner-capacity.service';
 import { PartnerClaimsService } from './partner-claims.service';
 import { PartnerBillPaymentsService } from './partner-bill-payments.service';
@@ -61,6 +64,14 @@ export function bedLabels(prefix: string, count: number): string[] {
   });
 }
 
+/** The expected discharge is a calendar day at the hospital: the admission day itself is allowed. */
+export function assertDischargeAfterAdmission(expected: Date, admitted: Date) {
+  if (dayKey(expected) < dayKey(admitted))
+    throw new BadRequestException(
+      "Expected discharge can't be before the admission date",
+    );
+}
+
 /** Inpatient / Ward Management: bed board, admissions, transfers and discharges. */
 @Injectable()
 export class PartnerWardsService {
@@ -71,6 +82,8 @@ export class PartnerWardsService {
     @InjectModel(PartnerMember.name)
     private readonly memberModel: Model<PartnerMemberDocument>,
     private readonly patients: PartnerPatientsService,
+    private readonly desk: PartnerDeskService,
+    private readonly safety: PartnerSafetyService,
     private readonly documents: PartnerDocumentsService,
     private readonly notifier: PartnerNotifierService,
     private readonly audit: AuditLogService,
@@ -314,15 +327,7 @@ export class PartnerWardsService {
       const patient = await this.patients.assertLinked(actor, dto.patientId);
       patientId = patient._id;
       patientName = patient.fullName;
-      if (
-        await this.admissionModel.exists({
-          providerId: actor.provider._id,
-          patientId,
-          status: AdmissionStatus.ADMITTED,
-        })
-      ) {
-        throw new ConflictException('This patient is already admitted');
-      }
+      await this.assertNotAdmitted(actor, patientId);
     }
     if (!patientName)
       throw new BadRequestException(
@@ -341,10 +346,36 @@ export class PartnerWardsService {
 
     const admissionId = new Types.ObjectId();
     const admittedAt = new Date();
+    if (dto.expectedDischargeAt)
+      assertDischargeAfterAdmission(
+        new Date(dto.expectedDischargeAt),
+        admittedAt,
+      );
     const ward = await this.claimBed(actor, dto.wardId, dto.bedId, admissionId);
     const bed = ward.beds.find((b) => b._id.toString() === dto.bedId)!;
     let admission: AdmissionDocument;
     try {
+      // A walk-in gets a patient record too, so the stay is on their timeline.
+      // An unidentified emergency patient gets theirs once they have a name.
+      if (!patientId && !emergency?.unidentified) {
+        const record = emergency?.patientId
+          ? { patientId: emergency.patientId, created: false }
+          : await this.desk.ensureRecord(actor, {
+              fullName: patientName,
+              phone: dto.patientPhone,
+              age: dto.age,
+              gender: dto.gender,
+            });
+        patientId = record.patientId;
+        if (!record.created) await this.assertNotAdmitted(actor, patientId);
+      }
+      // Before the admission exists, so prescribing checks never miss it.
+      if (patientId && dto.allergies?.trim())
+        await this.safety.recordStatedAllergies(
+          actor,
+          patientId,
+          dto.allergies,
+        );
       admission = await this.admissionModel.create({
         _id: admissionId,
         admissionNo: await this.newNumber(),
@@ -362,7 +393,7 @@ export class PartnerWardsService {
         attendingMemberId: attending?._id,
         attendingName: attending?.fullName,
         reason: dto.reason ?? '',
-        allergies: patientId ? undefined : dto.allergies || undefined,
+        allergies: dto.allergies || undefined,
         admissionType: dto.admissionType ?? 'planned',
         mlcDetails:
           dto.admissionType === 'mlc' ? dto.mlcDetails || undefined : undefined,
@@ -733,6 +764,20 @@ export class PartnerWardsService {
       );
   }
 
+  private async assertNotAdmitted(
+    actor: PartnerActor,
+    patientId: Types.ObjectId,
+  ) {
+    if (
+      await this.admissionModel.exists({
+        providerId: actor.provider._id,
+        patientId,
+        status: AdmissionStatus.ADMITTED,
+      })
+    )
+      throw new ConflictException('This patient is already admitted');
+  }
+
   private stayBed(ward: WardDocument, bedLabel: string, from: Date) {
     return {
       from,
@@ -1000,6 +1045,7 @@ export class PartnerWardsService {
           type: a.diet.type,
           note: a.diet.note ?? null,
           until: a.diet.until?.toISOString() ?? null,
+          at: a.diet.at.toISOString(),
           byName: a.diet.byName ?? null,
         }
       : null;

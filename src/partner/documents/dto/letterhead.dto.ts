@@ -1,5 +1,16 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+import {
+  LETTERHEAD_FONTS,
+  LETTERHEAD_SIZES,
+  LOGO_ALIGNMENTS,
+} from '../../../common/pdf/simple-pdf';
 
 /** Empty string clears a field. */
 export class UpdateLetterheadDto {
@@ -35,7 +46,7 @@ export class UpdateLetterheadDto {
 
   @ApiPropertyOptional({
     example: 'MC-2345',
-    description: 'NABL accreditation (certificate) number',
+    description: 'Accreditation or licence number (NABH, JCI, NABL…)',
   })
   @IsOptional()
   @IsString()
@@ -54,4 +65,29 @@ export class UpdateLetterheadDto {
     message: 'accentColor must be like #0e7c7b',
   })
   accentColor?: string;
+
+  @ApiPropertyOptional({ enum: LETTERHEAD_FONTS })
+  @IsOptional()
+  @IsIn(['', ...LETTERHEAD_FONTS])
+  fontFamily?: string;
+
+  @ApiPropertyOptional({ enum: LETTERHEAD_SIZES })
+  @IsOptional()
+  @IsIn(['', ...LETTERHEAD_SIZES])
+  fontSize?: string;
+
+  @ApiPropertyOptional({
+    example: '#4b5563',
+    description: 'Colour of the lines under the name',
+  })
+  @IsOptional()
+  @Matches(/^(#[0-9a-fA-F]{6})?$/, {
+    message: 'textColor must be like #4b5563',
+  })
+  textColor?: string;
+
+  @ApiPropertyOptional({ enum: LOGO_ALIGNMENTS })
+  @IsOptional()
+  @IsIn(['', ...LOGO_ALIGNMENTS])
+  logoAlign?: string;
 }

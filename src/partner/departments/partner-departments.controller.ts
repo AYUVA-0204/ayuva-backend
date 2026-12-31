@@ -58,7 +58,7 @@ export class PartnerDepartmentsController {
     return this.departments.merge(a, dto.from, dto.into);
   }
 
-  // The name is a query parameter because names have slashes ("ICU / Critical Care").
+  // The name is a query parameter because names have slashes ("Emergency & Trauma Medicine (Casualty / A&E)").
   @Delete()
   @ApiOperation({ summary: 'Take a department nobody works in off the list' })
   remove(@PartnerCtx() a: PartnerActor, @Query() q: RemoveDepartmentDto) {

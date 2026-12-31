@@ -20,13 +20,16 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { SPECIALIZATION_NAMES } from '../../../core/providers/medical-names';
+import { specializationName } from '../../../core/providers/medical-names';
 import { WorkingDay } from '../../../core/providers/schemas/provider.schema';
 import { IsStrongPassword } from '../../../common/validators/is-strong-password.decorator';
 import { StaffRole } from '../../rbac/partner-permissions';
 
 const normalizePhoneValue = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.replace(/[\s\-()]/g, '').trim() : value;
+
+const tidySpecialization = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? specializationName(value) : value;
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -68,11 +71,14 @@ export class InviteStaffDto {
   department?: string;
 
   @ApiPropertyOptional({
-    enum: SPECIALIZATION_NAMES,
-    description: 'Doctors: what patients find them by in the app',
+    example: 'Cardiologist',
+    description:
+      'Doctors: what patients find them by in the app. A name that isn’t on the standard list is saved in title case',
   })
   @IsOptional()
-  @IsIn(SPECIALIZATION_NAMES)
+  @Transform(tidySpecialization)
+  @IsString()
+  @MaxLength(80)
   specialization?: string;
 
   @ApiPropertyOptional({
@@ -120,11 +126,13 @@ export class UpdateStaffDto {
   department?: string;
 
   @ApiPropertyOptional({
-    enum: SPECIALIZATION_NAMES,
+    example: 'Cardiologist',
     description: 'Doctors only; empty clears it',
   })
   @IsOptional()
-  @IsIn(['', ...SPECIALIZATION_NAMES])
+  @Transform(tidySpecialization)
+  @IsString()
+  @MaxLength(80)
   specialization?: string;
 
   @ApiPropertyOptional()

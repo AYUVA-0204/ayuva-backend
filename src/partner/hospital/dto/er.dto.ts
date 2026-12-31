@@ -54,6 +54,24 @@ export class VitalsDto {
   @Max(45)
   temp?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(3) @Max(15) gcs?: number;
+  @ApiPropertyOptional({ description: 'Eye response; all three set the total' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  gcsE?: number;
+  @ApiPropertyOptional({ description: 'Verbal response' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  gcsV?: number;
+  @ApiPropertyOptional({ description: 'Motor response' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(6)
+  gcsM?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(10) pain?: number;
   @ApiPropertyOptional({ description: 'mg/dL' })
   @IsOptional()
@@ -78,6 +96,26 @@ export class MlcDto {
   @MaxLength(80)
   policeStation?: string;
   @ApiPropertyOptional() @IsOptional() @IsISO8601() informedAt?: string;
+  @ApiPropertyOptional({ example: 'HC Ramesh, buckle no. 2214' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(80)
+  constable?: string;
+  @ApiPropertyOptional({ description: 'Daily-diary entry number' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(40)
+  ddNo?: string;
+  @ApiPropertyOptional({
+    description: 'Injuries as examined (needs er.triage)',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(2000)
+  injuries?: string;
 }
 
 export class TriageDto {

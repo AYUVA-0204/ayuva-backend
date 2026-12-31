@@ -108,7 +108,9 @@ describe('ProvidersService', () => {
 
       expect(memberModel.distinct).toHaveBeenCalledWith('providerId', {
         status: 'active',
-        specialization: { $in: ['Cardiologist'] },
+        specialization: {
+          $in: ['Cardiologist', /(^|[^a-z])Cardiologist/i],
+        },
       });
       const or = providerModel.find.mock.calls[0][0].$and[1].$or;
       expect(or).toContainEqual({ _id: { $in: [hospitalId] } });

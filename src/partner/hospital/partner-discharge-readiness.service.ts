@@ -160,14 +160,17 @@ export class PartnerDischargeReadinessService {
           !!marked ||
           (a.homeMedicines?.length ?? 0) > 0 ||
           !!a.dischargeNote?.trim();
-        const openRx = a.patientId
+        const ordered = a.patientId
           ? rxList.filter(
               (rx) =>
                 rx.patientId.equals(a.patientId!) &&
-                (rx.signedAt ?? new Date(0)) >= a.admittedAt &&
-                !dispensedRxIds.has(rx.id),
-            ).length
-          : 0;
+                (rx.signedAt ?? new Date(0)) >= a.admittedAt,
+            )
+          : [];
+        const stayRx = ordered.length;
+        const openRx = ordered.filter(
+          (rx) => !dispensedRxIds.has(rx.id),
+        ).length;
         const pharmacySettledDone = openRx === 0;
         const insuranceClearedDone = !c || c.cleared;
         const bal = balances.get(a.id);
@@ -199,7 +202,9 @@ export class PartnerDischargeReadinessService {
               label: 'Pharmacy Settled',
               done: pharmacySettledDone,
               detail: pharmacySettledDone
-                ? 'All ward Rx settled'
+                ? stayRx
+                  ? 'All ward Rx settled'
+                  : 'No ward medicines ordered'
                 : `${openRx} pending E-Rx in pharmacy`,
             },
             {

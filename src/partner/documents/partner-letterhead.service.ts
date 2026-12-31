@@ -24,12 +24,16 @@ const TEXT_FIELDS = [
   'nablNumber',
   'footerNote',
   'accentColor',
+  'fontFamily',
+  'fontSize',
+  'textColor',
+  'logoAlign',
 ] as const;
 
-/** The printed line for a NABL accreditation number, or nothing when it isn't set. */
-export function nablLine(nablNumber?: string): string | undefined {
-  const n = nablNumber?.trim();
-  return n ? `NABL accreditation no. ${n}` : undefined;
+/** The printed line for the accreditation or licence number, or nothing when it isn't set. */
+export function accreditationLine(number?: string): string | undefined {
+  const n = number?.trim();
+  return n ? `Accreditation / License no. ${n}` : undefined;
 }
 
 /** The organisation's own header, footer and logo for the documents it issues. */
@@ -129,6 +133,10 @@ export class PartnerLetterheadService {
       nablNumber: lh?.nablNumber ?? '',
       footerNote: lh?.footerNote ?? '',
       accentColor: lh?.accentColor ?? '',
+      fontFamily: lh?.fontFamily ?? '',
+      fontSize: lh?.fontSize ?? '',
+      textColor: lh?.textColor ?? '',
+      logoAlign: lh?.logoAlign ?? '',
       hasLogo: !!lh?.logoRef,
       // What the document falls back to for fields left blank.
       defaults: {

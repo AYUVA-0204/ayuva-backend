@@ -7,8 +7,10 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -32,6 +34,7 @@ import {
   UpdateErPatientDto,
 } from './dto/er.dto';
 import { PartnerErCardService } from './partner-er-card.service';
+import { sendPdf } from './send-pdf';
 
 /** Emergency & ER Triage (hospitals). */
 @ApiTags('Partner - Emergency')
@@ -59,6 +62,30 @@ export class PartnerErController {
   @RequirePerm(Perm.ER_VIEW)
   get(@PartnerCtx() a: PartnerActor, @Param('id') id: string) {
     return this.er.get(a, id);
+  }
+
+  @Get(':id/mlc-letter.pdf')
+  @RequirePerm(Perm.ER_TRIAGE)
+  @ApiOperation({ summary: 'Police intimation letter of a medico-legal case' })
+  async mlcLetter(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.er.mlcLetter(a, id));
+  }
+
+  @Get(':id/summary.pdf')
+  @RequirePerm(Perm.ER_TRIAGE)
+  @ApiOperation({
+    summary: 'Transfer or discharge summary of a closed emergency visit',
+  })
+  async summary(
+    @PartnerCtx() a: PartnerActor,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    sendPdf(res, await this.er.summaryPdf(a, id));
   }
 
   @Post()

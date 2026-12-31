@@ -22,7 +22,14 @@ import {
   AdmissionDocument,
   PartnerAdmission,
 } from './schemas/admission.schema';
-import { ErStatus, ErVisit, ErVisitDocument } from './schemas/er-visit.schema';
+import {
+  type ErDisposition,
+  ErMlc,
+  ErStatus,
+  ErVisit,
+  ErVisitDocument,
+  ErVitals,
+} from './schemas/er-visit.schema';
 import {
   AssignErDto,
   DisposeErDto,
@@ -32,6 +39,9 @@ import {
   UpdateErPatientDto,
 } from './dto/er.dto';
 import { dayKey, dayStart } from './clock';
+import { PartnerDeskService } from '../clinical/partner-desk.service';
+import { PartnerSafetyService } from '../clinical/partner-safety.service';
+import { PartnerDocumentsService } from '../documents/partner-documents.service';
 import { PartnerErCardService } from './partner-er-card.service';
 import { LisSample, LisSampleDocument } from './schemas/lis-sample.schema';
 import { PartnerVital, VitalDocument } from './schemas/telemetry.schema';
@@ -44,6 +54,8 @@ import {
 } from './triage';
 
 const HOUR = 60 * 60 * 1000;
+/** Ways of leaving that send the patient off with a summary. */
+const SUMMARY_FOR: ErDisposition[] = ['referred', 'discharged', 'lama'];
 const minutesBetween = (a: Date, b: Date) =>
   Math.max(0, Math.round((b.getTime() - a.getTime()) / 60000));
 
@@ -68,9 +80,12 @@ export class PartnerErService {
     @InjectModel(LisSample.name)
     private readonly lisModel: Model<LisSampleDocument>,
     private readonly cards: PartnerErCardService,
+    private readonly desk: PartnerDeskService,
+    private readonly safety: PartnerSafetyService,
     private readonly notifier: PartnerNotifierService,
     private readonly audit: AuditLogService,
     private readonly live: LiveBus,
+    private readonly documents: PartnerDocumentsService,
   ) {}
 
   async board(actor: PartnerActor, q: ErBoardQueryDto) {
@@ -172,6 +187,14 @@ export class PartnerErService {
     const unknownName = `Unknown ${dto.gender && dto.gender !== 'unknown' ? dto.gender : 'patient'}${
       dto.age !== undefined ? `, ~${dto.age}` : ''
     }`;
+    // Someone who gives a name is in Patients & Timeline at once; an
+    // unidentified patient joins it when they are identified.
+    const patientId =
+      holder?._id ??
+      (name
+        ? (await this.desk.ensureRecord(actor, this.person(name, dto)))
+            .patientId
+        : undefined);
     let visit: ErVisitDocument | null = null;
     for (let attempt = 0; attempt < 5 && !visit; attempt++) {
       try {
@@ -180,7 +203,7 @@ export class PartnerErService {
           erNo: await this.nextErNo(actor, arrivedAt, attempt),
           arrivedAt,
           arrivalMode: dto.arrivalMode ?? 'walk_in',
-          patientId: holder?._id,
+          patientId,
           patientName: name || unknownName,
           unidentified: !name,
           age: dto.age,
@@ -189,7 +212,7 @@ export class PartnerErService {
           phone: dto.phone || undefined,
           broughtBy: dto.broughtBy || undefined,
           complaint: dto.complaint,
-          mlc: this.mlc(dto.mlc),
+          mlc: this.mlc(actor, dto.mlc),
           registeredByName: actor.member.fullName,
         });
         if (dto.triage) this.applyTriage(actor, visit, dto.triage);
@@ -294,18 +317,68 @@ export class PartnerErService {
       changed.push(k);
     }
     if (dto.mlc) {
-      visit.mlc = this.mlc(dto.mlc);
+      visit.mlc = this.mlc(actor, dto.mlc, visit.mlc);
       changed.push('mlc');
     }
     const identified = !!dto.patientName && visit.unidentified;
     if (identified) visit.unidentified = false;
+    if (identified && !visit.patientId)
+      visit.patientId = (
+        await this.desk.ensureRecord(
+          actor,
+          this.person(visit.patientName, visit),
+        )
+      ).patientId;
     await visit.save();
+    if (identified) await this.identifyOnWard(actor, visit);
     if (changed.length)
       await this.record(actor, visit, {
         change: identified ? 'identified' : 'details_updated',
         fields: changed,
       });
     return this.toResponse(visit, new Date());
+  }
+
+  /** The letter telling the police about a medico-legal case, ready to sign. */
+  async mlcLetter(actor: PartnerActor, id: string) {
+    const visit = await this.load(actor, id);
+    if (!visit.mlc?.isMlc)
+      throw new BadRequestException(
+        `${visit.erNo} is not marked as a medico-legal case`,
+      );
+    const buffer = this.documents.mlcIntimationPdf(
+      visit,
+      actor.provider,
+      await this.documents.brand(actor.provider),
+    );
+    await this.audit.record({
+      actorId: actor.userId,
+      action: AuditAction.PARTNER_ER_UPDATE,
+      targetType: 'ErVisit',
+      targetId: visit.id,
+      metadata: {
+        providerId: actor.provider.id,
+        label: visit.erNo,
+        change: 'mlc_letter_printed',
+      },
+      ipAddress: actor.ip,
+    });
+    return { buffer, fileName: `MLC intimation ${visit.erNo}.pdf` };
+  }
+
+  /** What goes with a patient who leaves from the emergency department. */
+  async summaryPdf(actor: PartnerActor, id: string) {
+    const visit = await this.load(actor, id);
+    if (!visit.disposition || !SUMMARY_FOR.includes(visit.disposition.type))
+      throw new BadRequestException(
+        `${visit.erNo} has no transfer or discharge to summarise yet`,
+      );
+    const buffer = this.documents.erSummaryPdf(
+      visit,
+      actor.provider,
+      await this.documents.brand(actor.provider),
+    );
+    return { buffer, fileName: `Emergency summary ${visit.erNo}.pdf` };
   }
 
   async dispose(actor: PartnerActor, id: string, dto: DisposeErDto) {
@@ -396,11 +469,13 @@ export class PartnerErService {
     visit: ErVisitDocument,
     dto: TriageDto,
   ) {
-    const vitals = Object.fromEntries(
+    const vitals: ErVitals = Object.fromEntries(
       Object.entries(dto.vitals ?? {}).filter(
         ([, v]) => typeof v === 'number' && Number.isFinite(v),
       ),
     );
+    if (vitals.gcsE && vitals.gcsV && vitals.gcsM)
+      vitals.gcs = vitals.gcsE + vitals.gcsV + vitals.gcsM;
     const s = suggestLevel(vitals, { unresponsive: dto.unresponsive });
     if (s.level && dto.level > s.level && !dto.overrideReason?.trim())
       throw new BadRequestException(
@@ -441,13 +516,63 @@ export class PartnerErService {
     await visit.save();
   }
 
-  private mlc(m: RegisterErDto['mlc']) {
+  /** A patient admitted while unknown gets their name and record on the stay too. */
+  private async identifyOnWard(actor: PartnerActor, visit: ErVisitDocument) {
+    if (!visit.disposition?.admissionId || !visit.patientId) return;
+    const stay = await this.admissionModel
+      .findOne({
+        _id: visit.disposition.admissionId,
+        providerId: actor.provider._id,
+        patientId: { $exists: false },
+      })
+      .exec();
+    if (!stay) return;
+    stay.patientId = visit.patientId;
+    stay.patientName = visit.patientName;
+    await stay.save();
+    if (stay.allergies)
+      await this.safety.recordStatedAllergies(
+        actor,
+        visit.patientId,
+        stay.allergies,
+      );
+  }
+
+  /** What the desk record takes from an arrival. A guessed age isn't written as a fact. */
+  private person(
+    fullName: string,
+    v: { phone?: string; age?: number; ageApprox?: boolean; gender?: string },
+  ) {
+    return {
+      fullName,
+      phone: v.phone,
+      age: v.ageApprox ? undefined : v.age,
+      gender: v.gender === 'unknown' ? undefined : v.gender,
+    };
+  }
+
+  /** What isn't sent is kept: this is evidence, so a detail only goes when it is cleared on purpose. */
+  private mlc(actor: PartnerActor, m: RegisterErDto['mlc'], was?: ErMlc) {
     if (!m?.isMlc) return { isMlc: false };
+    const next = (
+      k: 'mlcNo' | 'policeStation' | 'constable' | 'ddNo' | 'injuries',
+    ) => (m[k] === undefined ? was?.[k] : m[k] || undefined);
+    const injuries = next('injuries');
+    if (
+      injuries !== (was?.injuries ?? undefined) &&
+      !actor.permissions.includes(Perm.ER_TRIAGE)
+    )
+      throw new ForbiddenException(
+        'A nurse or doctor records the injuries of a medico-legal case',
+      );
     return {
       isMlc: true,
-      mlcNo: m.mlcNo || undefined,
-      policeStation: m.policeStation || undefined,
-      informedAt: m.informedAt ? new Date(m.informedAt) : undefined,
+      mlcNo: next('mlcNo'),
+      policeStation: next('policeStation'),
+      informedAt: m.informedAt ? new Date(m.informedAt) : was?.informedAt,
+      constable: next('constable'),
+      ddNo: next('ddNo'),
+      injuries,
     };
   }
 
@@ -506,6 +631,9 @@ export class PartnerErService {
         mlcNo: v.mlc?.mlcNo ?? null,
         policeStation: v.mlc?.policeStation ?? null,
         informedAt: iso(v.mlc?.informedAt),
+        constable: v.mlc?.constable ?? null,
+        ddNo: v.mlc?.ddNo ?? null,
+        injuries: v.mlc?.injuries ?? null,
       },
       status: v.status,
       level,

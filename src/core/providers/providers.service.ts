@@ -129,7 +129,8 @@ export class ProvidersService {
     const staffed = await this.memberModel
       .distinct('providerId', {
         status: MemberStatus.ACTIVE,
-        specialization: { $in: terms.doctors },
+        // Their own title too, if it isn't a standard one: "Paediatric Urologist".
+        specialization: { $in: [...terms.doctors, wordStart(text)] },
       })
       .exec();
     return [

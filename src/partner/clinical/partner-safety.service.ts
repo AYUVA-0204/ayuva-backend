@@ -59,6 +59,21 @@ export const SAFETY_NOTE =
  * on a prescription being written. Only clinicians (records.view /
  * clinical.write) see any of it.
  */
+/** Splits free text into substances; "none", "nil" and "NKDA" aren't allergies. */
+export function statedAllergies(text: string): string[] {
+  const parts = text
+    .split(/[,;\n]+/)
+    .map((s) => s.trim().slice(0, 80))
+    .filter(
+      (s) =>
+        s.length >= 2 &&
+        !/^(none|nil|no|na|n\/a|nka|nkda|not known|unknown|no known( drug)? allerg(y|ies))\.?$/i.test(
+          s,
+        ),
+    );
+  return [...new Map(parts.map((s) => [s.toLowerCase(), s])).values()];
+}
+
 @Injectable()
 export class PartnerSafetyService {
   constructor(
@@ -167,6 +182,30 @@ export class PartnerSafetyService {
       severity: dto.severity ?? 'unknown',
     });
     return this.alertsFor(actor, patient._id);
+  }
+
+  /** "Penicillin, sulfa" as told at the desk: each one on the patient's list, once. */
+  async recordStatedAllergies(
+    actor: PartnerActor,
+    patientId: Types.ObjectId,
+    text: string,
+  ) {
+    const stated = statedAllergies(text);
+    if (!stated.length) return;
+    const have = await this.allergyModel
+      .find({
+        providerId: actor.provider._id,
+        patientId,
+        kind: 'allergy',
+        removedAt: { $exists: false },
+      })
+      .select('substance')
+      .lean()
+      .exec();
+    const known = new Set(have.map((a) => a.substance?.toLowerCase()));
+    for (const substance of stated)
+      if (!known.has(substance.toLowerCase()))
+        await this.addAllergy(actor, patientId.toString(), { substance });
   }
 
   async removeAllergy(

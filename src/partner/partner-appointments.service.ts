@@ -30,6 +30,7 @@ import { AuditAction } from '../audit-log/schemas/audit-log.schema';
 import { isSlotInPast } from '../common/utils/slot-time.util';
 import { PartnerContextService } from './partner-context.service';
 import { PartnerRecordsService } from './partner-records.service';
+import { PartnerDeskService } from './clinical/partner-desk.service';
 import { PartnerAppointmentsQueryDto, PartnerBookDto, PartnerManualAppointmentDto } from './dto/partner.dto';
 import { SharingService } from '../core/sharing/sharing.service';
 import { OnlinePaymentsService } from '../core/payments/online-payments.service';
@@ -70,6 +71,7 @@ export class PartnerAppointmentsService {
     private readonly sharing: SharingService,
     private readonly live: LiveBus,
     private readonly online: OnlinePaymentsService,
+    private readonly desk: PartnerDeskService,
   ) {}
 
   async list(userId: string, query: PartnerAppointmentsQueryDto) {
@@ -561,7 +563,15 @@ export class PartnerAppointmentsService {
 
     let appointment: AppointmentDocument;
     try {
+      // Booked by phone or at the desk: they're in Patients & Timeline from now on.
+      const { patientId } = await this.desk.ensureRecord(actor, {
+        fullName: dto.patient.name,
+        phone: dto.patient.phone,
+        age: dto.patient.age,
+        gender: dto.patient.gender?.trim().toLowerCase() || undefined,
+      });
       appointment = await this.appointmentModel.create({
+        patientId,
         isManual: true,
         manualPatient: {
           name: dto.patient.name.trim(),

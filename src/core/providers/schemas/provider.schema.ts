@@ -133,12 +133,20 @@ export class ProviderLetterhead {
   @Prop() contactLine?: string;
   /** Registration / licence line, e.g. "Reg. no. KMC/12345 · GSTIN ...". */
   @Prop() registrationLine?: string;
-  /** NABL accreditation (certificate) number, e.g. "MC-2345". */
+  /** Accreditation or licence number (NABH, JCI, NABL…), e.g. "MC-2345". */
   @Prop() nablNumber?: string;
   /** Printed above the page number on every page. */
   @Prop() footerNote?: string;
   /** Header accent colour as #rrggbb. */
   @Prop() accentColor?: string;
+  /** 'sans', 'serif' or 'mono'. */
+  @Prop() fontFamily?: string;
+  /** 'S', 'M' or 'L'. */
+  @Prop() fontSize?: string;
+  /** Colour of the lines under the name, as #rrggbb. */
+  @Prop() textColor?: string;
+  /** 'left', 'center' or 'right'. */
+  @Prop() logoAlign?: string;
   /** Encrypted JPEG logo in storage. */
   @Prop() logoRef?: string;
 }

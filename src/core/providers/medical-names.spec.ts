@@ -6,14 +6,17 @@ import {
   likelyDepartment,
   searchTerms,
   specialtyNames,
+  specializationName,
   tidyName,
   wordStart,
 } from './medical-names';
 
 describe('standard departments and specializations', () => {
-  it('has every name once, and a standard department for each specialization', () => {
-    expect(STANDARD_DEPARTMENTS).toHaveLength(43);
-    expect(new Set(STANDARD_DEPARTMENTS).size).toBe(43);
+  it('has every name once, no longer than a department field takes, and a standard department for each specialization', () => {
+    expect(STANDARD_DEPARTMENTS).toHaveLength(105);
+    expect(new Set(STANDARD_DEPARTMENTS).size).toBe(105);
+    for (const d of STANDARD_DEPARTMENTS)
+      expect(d.length).toBeLessThanOrEqual(80);
     expect(new Set(SPECIALIZATIONS.map((s) => s.name)).size).toBe(33);
     for (const s of SPECIALIZATIONS)
       expect(STANDARD_DEPARTMENTS).toContain(s.department);
@@ -33,13 +36,16 @@ describe('storing a department', () => {
   it.each([
     ['cardiology', 'Cardiology'],
     ['  CARDIOLOGY ', 'Cardiology'],
-    ['Orthopedics', 'Orthopaedics'],
-    ['obstetrics and gynecology', 'Obstetrics & Gynaecology'],
-    ['icu/critical care', 'ICU / Critical Care'],
+    ['Pediatrics', 'Paediatrics'],
+    ['neonatology and nicu', 'Neonatology & NICU'],
+    [
+      'coronary care unit ccu/cardiac icu',
+      'Coronary Care Unit (CCU / Cardiac ICU)',
+    ],
     ['pain & palliative care', 'Pain & Palliative Care'],
     ['icu step down', 'ICU Step Down'],
     ['school of nursing', 'School of Nursing'],
-    ['SLEEP MEDICINE', 'Sleep Medicine'],
+    ['WOUND CLINIC', 'Wound Clinic'],
     ["women's health", "Women's Health"],
     ['McArdle unit', 'McArdle Unit'],
     ['हृदय रोग', 'हृदय रोग'],
@@ -66,12 +72,23 @@ describe('storing a department', () => {
 
   it.each([
     ['cardiologist', 'Cardiology'],
-    ['hr', 'HR & Administration'],
+    ['hr', 'Human Resources, Security & Support Services'],
     ['nurse', 'Nursing Administration'],
-    ['Emergency', 'Emergency & Trauma Medicine'],
+    ['Emergency', 'Emergency & Trauma Medicine (Casualty / A&E)'],
+    ['Nephrology & Dialysis', 'Nephrology'],
+    ['ICU / Critical Care', 'Intensive Care Unit (Medical ICU / MICU)'],
+    ['dialysis', 'Dialysis Unit (Haemodialysis & Peritoneal)'],
     ['Cath Lab', null],
   ])('%p most likely means %p', (typed, department) => {
     expect(likelyDepartment(typed)).toBe(department);
+  });
+
+  it('stores a specialization in its standard spelling, or in title case', () => {
+    expect(specializationName('cardiologist')).toBe('Cardiologist');
+    expect(specializationName('paediatric urologist')).toBe(
+      'Paediatric Urologist',
+    );
+    expect(specializationName('')).toBe('');
   });
 
   it('leaves an empty text empty', () => {

@@ -14,6 +14,7 @@ import {
   departmentName,
   likelyDepartment,
   nameKey,
+  renamedDepartment,
   tidyName,
 } from '../../core/providers/medical-names';
 import { ProviderDocument } from '../../core/providers/schemas/provider.schema';
@@ -30,12 +31,20 @@ import { AddDepartmentDto } from './department.dto';
 
 /** What a diagnostic centre has of a hospital's departments. */
 const LAB_DEPARTMENTS = [
-  'Pathology & Lab Medicine',
-  'Radiology & Imaging',
-  'Blood Bank & Transfusion Medicine',
-  'Front Office & Reception',
-  'Billing & Insurance (TPA)',
-  'HR & Administration',
+  'Clinical Pathology & Biochemistry',
+  'Hematopathology & Coagulation Lab',
+  'Histopathology & Cytopathology',
+  'Microbiology & Serology',
+  'Molecular Diagnostics & Cytogenetics',
+  'Radiology & Diagnostic Imaging (X-Ray, Ultrasound, CT, MRI)',
+  'Nuclear Medicine & PET-CT',
+  'Non-Invasive Cardiology Lab (ECG, Echo, TMT, Holter)',
+  'Clinical Neurophysiology Lab (EEG, EMG, NCV)',
+  'Pulmonary Function Lab (PFT & Bronchoscopy)',
+  'Transfusion Medicine & Blood Bank',
+  'Outpatient Department (OPD) & Front Office',
+  'Billing, Accounts & Finance',
+  'Human Resources, Security & Support Services',
 ];
 
 /** The standard list as an organisation of this type is offered it. */
@@ -54,7 +63,9 @@ export async function staffDepartment(
   text: string,
 ): Promise<string> {
   const own = provider.departments ?? [];
-  const name = departmentName(text, own);
+  const typed = departmentName(text, own);
+  if (own.includes(typed)) return typed;
+  const name = renamedDepartment(typed) ?? typed;
   if (own.includes(name)) return name;
   if (!STANDARD_DEPARTMENTS.includes(name))
     throw new BadRequestException(

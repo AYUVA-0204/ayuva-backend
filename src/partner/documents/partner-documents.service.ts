@@ -21,6 +21,9 @@ import { User, UserDocument } from '../../core/users/schemas/user.schema';
 import { StorageService } from '../../storage/storage.service';
 import { AppNotificationsService } from '../../notifications/app-notifications.service';
 import {
+  LETTERHEAD_FONTS,
+  LETTERHEAD_SIZES,
+  LOGO_ALIGNMENTS,
   PdfBuilder,
   PdfJpeg,
   Rgb,
@@ -41,8 +44,13 @@ import type { ConsentDocument } from '../hospital/schemas/case-file.schema';
 import type { OtCaseDocument } from '../hospital/schemas/ot.schema';
 import { operationName } from '../hospital/ot-forms';
 import type { LisSampleDocument } from '../hospital/schemas/lis-sample.schema';
+import type {
+  ErDisposition,
+  ErVisitDocument,
+  ErVitals,
+} from '../hospital/schemas/er-visit.schema';
 import { ReferralDocument } from '../referrals/schemas/referral.schema';
-import { nablLine } from './partner-letterhead.service';
+import { accreditationLine } from './partner-letterhead.service';
 import {
   SKETCH_H,
   SKETCH_TEMPLATES,
@@ -100,6 +108,48 @@ const fmtDate = (d?: Date | null) =>
         timeZone: 'UTC',
       })
     : '—';
+/** "Pulse 118/min, BP 88/60 mmHg, GCS 13 (E3 V4 M6)": only what was measured. */
+const erVitalsLine = (v?: ErVitals) => {
+  const parts: string[] = [];
+  if (v?.hr) parts.push(`Pulse ${v.hr}/min`);
+  if (v?.sbp) parts.push(`BP ${v.sbp}/${v.dbp ?? '-'} mmHg`);
+  if (v?.rr) parts.push(`Resp. rate ${v.rr}/min`);
+  if (v?.spo2) parts.push(`SpO2 ${v.spo2}%`);
+  if (v?.temp) parts.push(`Temp ${v.temp} °C`);
+  if (v?.gcs)
+    parts.push(
+      `GCS ${v.gcs}${v.gcsE && v.gcsV && v.gcsM ? ` (E${v.gcsE} V${v.gcsV} M${v.gcsM})` : ''}`,
+    );
+  if (v?.pain !== undefined) parts.push(`Pain ${v.pain}/10`);
+  if (v?.glucose) parts.push(`Glucose ${v.glucose} mg/dL`);
+  return parts.join(', ');
+};
+const ER_ARRIVAL_WORDS: Record<string, string> = {
+  walk_in: 'Walk-in',
+  ambulance: 'Ambulance',
+  referred: 'Referred from elsewhere',
+  police: 'Police',
+  other: 'Other',
+};
+
+const ER_OUTCOME_WORDS: Record<ErDisposition, string> = {
+  admitted: 'Admitted',
+  theatre: 'Taken to the operating theatre',
+  discharged: 'Discharged',
+  referred: 'Referred',
+  lama: 'Left against medical advice',
+  absconded: 'Left without informing staff',
+  deceased: 'Died',
+  brought_dead: 'Brought dead, recorded',
+};
+
+const erAgeSex = (v: ErVisitDocument) =>
+  [
+    v.age !== undefined && `${v.ageApprox ? 'about ' : ''}${v.age} years`,
+    v.gender,
+  ]
+    .filter(Boolean)
+    .join(', ') || 'Not known';
 /** Clock time where the provider is (SLOT_TIMEZONE), with the zone named: "3 Dec 2026, 10:00 IST". */
 const fmtDateTime = (d?: Date | null) =>
   d
@@ -1595,6 +1645,147 @@ export class PartnerDocumentsService {
       .build();
   }
 
+  /** Tells the police about a medico-legal case; the doctor signs it and the officer acknowledges it. */
+  mlcIntimationPdf(
+    v: ErVisitDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const m = v.mlc;
+    const first = v.triage[0];
+    const vitals = erVitalsLine(first?.vitals);
+    const pdf = this.head(
+      new PdfBuilder({ title: `MLC intimation ${v.erNo}` }),
+      provider,
+      brand,
+      {
+        label: 'Medico-legal case: intimation to police',
+        right: m.mlcNo ?? v.erNo,
+      },
+    )
+      .text(
+        `To the officer in charge, ${m.policeStation || 'Police station: ______________________________'}`,
+        { font: 'bold', gapAfter: 8 },
+      )
+      .text(
+        `This is to inform you that the person below was brought to the emergency department of ${provider.name} on ${fmtDateTime(v.arrivedAt)} and is registered as a medico-legal case. Please take the action required by law.`,
+        { gapAfter: 8 },
+      )
+      .keyValues(
+        [
+          ['Name', v.unidentified ? 'Unidentified' : v.patientName],
+          ['Age and sex', erAgeSex(v)],
+          ['Emergency no.', v.erNo],
+          ['MLC no.', m.mlcNo ?? 'Not recorded'],
+          ['Brought by', v.broughtBy ?? 'Not recorded'],
+          ['Arrived by', ER_ARRIVAL_WORDS[v.arrivalMode] ?? v.arrivalMode],
+          ['Doctor', v.doctorName ?? 'Not yet assigned'],
+          [
+            'Police informed',
+            m.informedAt ? fmtDateTime(m.informedAt) : 'Not recorded',
+          ],
+        ],
+        2,
+      )
+      .heading('History as stated on arrival')
+      .text(v.complaint)
+      .heading('Condition on arrival')
+      .text(
+        first
+          ? `${vitals || 'Vital signs not recorded'}. Assessed ${fmtDateTime(first.at)}${first.byName ? ` by ${first.byName}` : ''}.`
+          : 'Not yet assessed.',
+      )
+      .heading('Injuries found on examination')
+      .text(m.injuries || 'Not recorded at the time of printing.');
+    if (v.disposition)
+      pdf
+        .heading('Outcome')
+        .text(
+          `${ER_OUTCOME_WORDS[v.disposition.type]} on ${fmtDateTime(v.disposition.at)}${v.disposition.referredTo ? `, to ${v.disposition.referredTo}` : ''}${v.disposition.admissionNo ? `, admission ${v.disposition.admissionNo}` : ''}.`,
+        );
+    pdf.space(24).signatures([
+      {
+        lines: [
+          'Received by (police)',
+          `Name and buckle no.: ${m.constable ?? ''}`,
+          `DD entry no.: ${m.ddNo ?? ''}`,
+          'Date and time:',
+        ],
+      },
+      {
+        lines: [
+          'Medical officer',
+          'Name:',
+          'Registration no.:',
+          'Date and time:',
+        ],
+      },
+    ]);
+    return this.foot(pdf.space(8), provider)
+      .footer(
+        `${v.erNo} · printed ${fmtDateTime(new Date())} · Confidential medico-legal document.`,
+      )
+      .build();
+  }
+
+  /** Goes with a patient referred, discharged or leaving against advice from the emergency department. */
+  erSummaryPdf(
+    v: ErVisitDocument,
+    provider: ProviderDocument,
+    brand?: DocBrand,
+  ): Buffer {
+    const d = v.disposition;
+    const referred = d?.type === 'referred';
+    const pdf = this.head(
+      new PdfBuilder({ title: `Emergency summary ${v.erNo}` }),
+      provider,
+      brand,
+      {
+        label: referred
+          ? 'Emergency transfer summary'
+          : d?.type === 'lama'
+            ? 'Emergency summary: left against medical advice'
+            : 'Emergency discharge summary',
+        right: v.erNo,
+      },
+    )
+      .keyValues(
+        [
+          ['Patient', v.patientName],
+          ['Age and sex', erAgeSex(v)],
+          ['Arrived', fmtDateTime(v.arrivedAt)],
+          ['Left', fmtDateTime(d?.at)],
+          ['Doctor', v.doctorName ?? 'Not assigned'],
+          ...(referred
+            ? ([['Referred to', d?.referredTo ?? '—']] as [string, string][])
+            : []),
+          ...(v.mlc?.isMlc
+            ? ([['Medico-legal case', v.mlc.mlcNo ?? 'Yes']] as [
+                string,
+                string,
+              ][])
+            : []),
+        ],
+        2,
+      )
+      .heading('Complaint')
+      .text(v.complaint)
+      .heading('Assessments');
+    if (!v.triage.length) pdf.text('No assessment recorded.');
+    for (const t of v.triage)
+      pdf.text(
+        `${fmtDateTime(t.at)}: Level ${t.level}. ${erVitalsLine(t.vitals) || 'Vital signs not recorded'}.${t.notes ? ` ${t.notes}` : ''}`,
+        { gapAfter: 4 },
+      );
+    pdf
+      .heading(referred ? 'Treatment given and reason' : 'Treatment and advice')
+      .text(d?.note || 'No note recorded.');
+    pdf.space(24).signature([v.doctorName ?? 'Doctor', provider.name]);
+    return this.foot(pdf.space(8), provider)
+      .footer(`${v.erNo} · printed ${fmtDateTime(new Date())}`)
+      .build();
+  }
+
   /** Pharmacy / Central Supply Stock & Expiry Ledger. */
   stockLedgerPdf(
     storeTitle: string,
@@ -2144,11 +2335,15 @@ export class PartnerDocumentsService {
         lh?.addressLine?.trim() || this.address(provider),
         lh?.contactLine?.trim() || provider.phone,
         lh?.registrationLine,
-        nablLine(lh?.nablNumber),
+        accreditationLine(lh?.nablNumber),
       ].filter((x): x is string => !!x?.trim()),
       right: o.right,
       ...(brand?.logo && { logo: brand.logo }),
       ...(lh?.accentColor && { accent: hexRgb(lh.accentColor) }),
+      ...(lh?.textColor && { textColor: hexRgb(lh.textColor) }),
+      font: LETTERHEAD_FONTS.find((f) => f === lh?.fontFamily),
+      size: LETTERHEAD_SIZES.find((s) => s === lh?.fontSize),
+      logoAlign: LOGO_ALIGNMENTS.find((a) => a === lh?.logoAlign),
     });
     return pdf.text(o.label.toUpperCase(), {
       size: 11,

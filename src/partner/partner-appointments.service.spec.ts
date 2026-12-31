@@ -24,6 +24,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
   let sharing: any;
   let live: any;
   let online: any;
+  let desk: any;
 
   const futureDateStr = new Date(Date.now() + 7 * 86_400_000)
     .toISOString()
@@ -105,6 +106,12 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       visitDeclined: jest.fn().mockResolvedValue(undefined),
     };
 
+    desk = {
+      ensureRecord: jest
+        .fn()
+        .mockResolvedValue({ patientId: new Types.ObjectId(), created: true }),
+    };
+
     service = new PartnerAppointmentsService(
       appointmentModel,
       slotModel,
@@ -123,6 +130,7 @@ describe('PartnerAppointmentsService - Manual Appointments', () => {
       sharing,
       live,
       online,
+      desk,
     );
   });
 

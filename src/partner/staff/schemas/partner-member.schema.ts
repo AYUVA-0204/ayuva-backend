@@ -159,7 +159,7 @@ export class PartnerMember {
   @Prop({ trim: true })
   department?: string;
 
-  // Doctors: one of the standard specializations patients filter by in the app.
+  // Doctors: what patients filter by in the app, usually from the standard list.
   @Prop()
   specialization?: string;
 

@@ -58,16 +58,49 @@ describe('letterhead', () => {
     expect(text).toContain('(Orange Labs & Diagnostics)');
     expect(text).toContain('(NABL accredited)');
     expect(text).toContain('(Reg. no. KA/1234)');
-    expect(text).toContain('(NABL accreditation no. MC-2345)');
+    expect(text).toContain('(Accreditation / License no. MC-2345)');
     expect(text).toContain('(Open 24x7)');
     expect(text).toContain('(12 MG Road)');
   });
 
-  it('uses the letterhead when only a NABL number is set', () => {
+  it('uses the letterhead when only an accreditation number is set', () => {
     const text = docs
       .letterheadSamplePdf(provider({ nablNumber: ' MC-2345 ' }))
       .toString('latin1');
-    expect(text).toContain('(NABL accreditation no. MC-2345)');
+    expect(text).toContain('(Accreditation / License no. MC-2345)');
+  });
+
+  it('sets the header in the chosen font, size and text colour', () => {
+    const text = docs
+      .letterheadSamplePdf(
+        provider({
+          displayName: 'Orange Labs',
+          fontFamily: 'serif',
+          fontSize: 'L',
+          textColor: '#ff0000',
+        }),
+      )
+      .toString('latin1');
+    expect(text).toContain('/BaseFont /Times-Bold');
+    // The name in Times Bold at 17 × 1.15, the address in red Times.
+    expect(text).toMatch(/BT \/F5 19\.55 Tf [^\n]*\(Orange Labs\)/);
+    expect(text).toMatch(/BT \/F4 [\d.]+ Tf 1 0 0 rg [^\n]*\(12 MG Road\)/);
+  });
+
+  it.each([
+    ['left', 48],
+    ['right', 427.28],
+    ['center', 237.64],
+  ])('puts the logo on the %s', (logoAlign, x) => {
+    const text = docs
+      .letterheadSamplePdf(
+        provider({ displayName: 'Orange Labs', logoAlign }),
+        { logo: { ...parseJpeg(TINY_JPEG)!, width: 1200, height: 300 } },
+      )
+      .toString('latin1');
+    expect(text).toMatch(
+      new RegExp(`q 120 0 0 30 ${String(x).replace('.', '\\.')} `),
+    );
   });
 
   it('embeds the logo as an image object', () => {

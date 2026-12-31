@@ -6,56 +6,143 @@
 
 export const DEPARTMENT_GROUPS = [
   {
-    label: 'Clinical & super-specialties',
+    label: 'Medicine & medical super-specialties',
     names: [
-      'General Medicine',
+      'General Medicine (Internal Medicine)',
       'Family Medicine',
-      'General Surgery',
       'Cardiology',
-      'Cardiothoracic & Vascular Surgery',
+      'Electrophysiology & Arrhythmia',
       'Neurology',
-      'Neurosurgery',
-      'Orthopaedics',
-      'Spine Surgery',
-      'Obstetrics & Gynaecology',
-      'IVF & Reproductive Medicine',
-      'Paediatrics',
-      'Neonatology',
-      'Nephrology & Dialysis',
-      'Urology',
-      'Gastroenterology',
-      'Pulmonology',
-      'Oncology',
-      'Dermatology',
-      'Ophthalmology',
-      'ENT',
-      'Psychiatry',
+      'Stroke & Neuro-Rehabilitation',
+      'Gastroenterology & Hepatology',
+      'Medical Endoscopy',
+      'Nephrology',
+      'Dialysis Unit (Haemodialysis & Peritoneal)',
+      'Pulmonology & Respiratory Medicine',
+      'Sleep Medicine',
       'Endocrinology & Diabetology',
-      'Rheumatology',
-      'Haematology',
-      'Plastic & Reconstructive Surgery',
-      'Dental & Maxillofacial Surgery',
-      'Physiotherapy & Rehabilitation',
-      'Clinical Nutrition & Dietetics',
-      'Ayurveda & Integrative Medicine',
+      'Rheumatology & Clinical Immunology',
+      'Allergy & Asthma Care',
+      'Medical Oncology',
+      'Haematology & Bone Marrow Transplant',
+      'Dermatology, Venereology & Cosmetology',
+      'Psychiatry & Behavioural Health',
+      'Clinical Psychology & Counselling',
+      'Addiction & De-Addiction Medicine',
+      'Infectious Diseases & Tropical Medicine',
+      'Geriatrics & Elderly Care',
+      'Medical Genetics & Genomics',
     ],
   },
   {
-    label: 'Critical care, diagnostics & operations',
+    label: 'Surgery & surgical super-specialties',
     names: [
-      'Emergency & Trauma Medicine',
-      'ICU / Critical Care',
-      'Anaesthesiology',
-      'Radiology & Imaging',
-      'Pathology & Lab Medicine',
-      'Blood Bank & Transfusion Medicine',
-      'Pharmacy',
+      'General Surgery',
+      'Laparoscopic & Minimal Access Surgery',
+      'Cardiothoracic & Vascular Surgery (CTVS)',
+      'Vascular & Endovascular Surgery',
+      'Neurosurgery',
+      'Spine Surgery',
+      'Orthopaedics & Trauma Surgery',
+      'Joint Replacement & Arthroplasty',
+      'Sports Medicine & Arthroscopy',
+      'Hand & Microvascular Surgery',
+      'Urology & Andrology',
+      'Renal Transplant Unit',
+      'Hepatobiliary & Liver Transplant Surgery',
+      'Surgical Gastroenterology',
+      'Colorectal Surgery',
+      'Bariatric & Metabolic Surgery',
+      'Surgical Oncology',
+      'Breast & Endocrine Surgery',
+      'Plastic, Reconstructive & Cosmetic Surgery',
+      'Burns & Wound Care Unit',
+      'ENT (Otorhinolaryngology & Head-Neck Surgery)',
+      'Ophthalmology & Vitreoretinal Surgery',
+      'Dental, Oral & Maxillofacial Surgery',
+    ],
+  },
+  {
+    label: "Women's health, maternity & paediatrics",
+    names: [
+      'Obstetrics & Gynaecology (OBG)',
+      'High-Risk Pregnancy & Maternal-Fetal Medicine',
+      'Early Pregnancy Assessment Unit (EPAU)',
+      'IVF, Fertility & Assisted Reproduction',
+      'Urogynaecology & Pelvic Floor Clinic',
+      'Paediatrics',
+      'Neonatology & NICU',
+      'Paediatric Intensive Care Unit (PICU)',
+      'Paediatric Surgery',
+      'Paediatric Cardiology & Neurology',
+      'Adolescent & Young Adult Health',
+    ],
+  },
+  {
+    label: 'Emergency, critical care & operating theatres',
+    names: [
+      'Emergency & Trauma Medicine (Casualty / A&E)',
+      'Acute Medical Assessment Unit (AMU)',
+      'Same-Day Emergency Care (SDEC)',
+      'Intensive Care Unit (Medical ICU / MICU)',
+      'Surgical Intensive Care Unit (SICU)',
+      'Coronary Care Unit (CCU / Cardiac ICU)',
+      'Neuro Intensive Care Unit (Neuro ICU)',
+      'High Dependency Unit (HDU / Step-Down)',
+      'Operating Theatres (Main OT Complex)',
+      'Day-Care & Ambulatory Surgery Unit',
+      'Anaesthesiology & Pain Medicine',
+    ],
+  },
+  {
+    label: 'Diagnostics, imaging, radiation & blood services',
+    names: [
+      'Radiology & Diagnostic Imaging (X-Ray, Ultrasound, CT, MRI)',
+      'Interventional Radiology',
+      'Nuclear Medicine & PET-CT',
+      'Radiation Oncology & Radiotherapy',
+      'Clinical Pathology & Biochemistry',
+      'Hematopathology & Coagulation Lab',
+      'Histopathology & Cytopathology',
+      'Microbiology & Serology',
+      'Molecular Diagnostics & Cytogenetics',
+      'Transfusion Medicine & Blood Bank',
+      'Non-Invasive Cardiology Lab (ECG, Echo, TMT, Holter)',
+      'Clinical Neurophysiology Lab (EEG, EMG, NCV)',
+      'Pulmonary Function Lab (PFT & Bronchoscopy)',
+    ],
+  },
+  {
+    label: 'Allied health, rehabilitation & integrative medicine',
+    names: [
+      'Physiotherapy & Physical Rehabilitation',
+      'Occupational Therapy',
+      'Audiology & Speech-Language Pathology',
+      'Prosthetics, Orthotics & Diabetic Foot Care',
+      'Clinical Nutrition & Dietetics',
+      'Palliative Care & Hospice Medicine',
+      'Lymphoedema & Chronic Pain Rehabilitation',
+      'Preventive Health & Executive Checkup Lounge',
+      'Ayurveda & Panchakarma',
+      'Integrative & Holistic Medicine (AYUSH)',
+      'Home Healthcare & Hospital-at-Home',
+    ],
+  },
+  {
+    label: 'Hospital operations & administration',
+    names: [
+      'Pharmacy & Clinical Pharmacology',
       'Nursing Administration',
-      'Front Office & Reception',
-      'Billing & Insurance (TPA)',
-      'Central Sterile Supply (CSSD)',
-      'Medical Records (MRD)',
-      'HR & Administration',
+      'Outpatient Department (OPD) & Front Office',
+      'Inpatient Admissions & Discharge Lounge',
+      'Billing, Accounts & Finance',
+      'Insurance, TPA & Corporate Desk',
+      'Central Sterile Supply Department (CSSD)',
+      'Infection Prevention & Control (IPC)',
+      'Quality Assurance & Accreditation (NABH / JCI / CQC)',
+      'Medical Records Department (MRD) & Coding',
+      'Biomedical Engineering & Facility Maintenance',
+      'Human Resources, Security & Support Services',
     ],
   },
 ];
@@ -64,50 +151,74 @@ export const STANDARD_DEPARTMENTS = DEPARTMENT_GROUPS.flatMap((g) => g.names);
 
 /** Each specialization, in the order it's offered, with the department it belongs to. */
 export const SPECIALIZATIONS = [
-  { name: 'General Physician', department: 'General Medicine' },
+  {
+    name: 'General Physician',
+    department: 'General Medicine (Internal Medicine)',
+  },
   { name: 'Family Physician', department: 'Family Medicine' },
   { name: 'Cardiologist', department: 'Cardiology' },
   { name: 'Interventional Cardiologist', department: 'Cardiology' },
   {
     name: 'Cardiothoracic Surgeon',
-    department: 'Cardiothoracic & Vascular Surgery',
+    department: 'Cardiothoracic & Vascular Surgery (CTVS)',
   },
   { name: 'Neurologist', department: 'Neurology' },
   { name: 'Neurosurgeon', department: 'Neurosurgery' },
-  { name: 'Orthopaedic Surgeon', department: 'Orthopaedics' },
+  { name: 'Orthopaedic Surgeon', department: 'Orthopaedics & Trauma Surgery' },
   { name: 'Spine Surgeon', department: 'Spine Surgery' },
   {
     name: 'Obstetrician & Gynaecologist',
-    department: 'Obstetrics & Gynaecology',
+    department: 'Obstetrics & Gynaecology (OBG)',
   },
   {
     name: 'Fertility / IVF Specialist',
-    department: 'IVF & Reproductive Medicine',
+    department: 'IVF, Fertility & Assisted Reproduction',
   },
   { name: 'Paediatrician', department: 'Paediatrics' },
-  { name: 'Neonatologist', department: 'Neonatology' },
-  { name: 'Nephrologist', department: 'Nephrology & Dialysis' },
-  { name: 'Urologist', department: 'Urology' },
-  { name: 'Gastroenterologist', department: 'Gastroenterology' },
-  { name: 'Pulmonologist', department: 'Pulmonology' },
-  { name: 'Oncologist', department: 'Oncology' },
-  { name: 'Dermatologist', department: 'Dermatology' },
-  { name: 'Ophthalmologist', department: 'Ophthalmology' },
-  { name: 'ENT Surgeon', department: 'ENT' },
-  { name: 'Psychiatrist', department: 'Psychiatry' },
+  { name: 'Neonatologist', department: 'Neonatology & NICU' },
+  { name: 'Nephrologist', department: 'Nephrology' },
+  { name: 'Urologist', department: 'Urology & Andrology' },
+  { name: 'Gastroenterologist', department: 'Gastroenterology & Hepatology' },
+  { name: 'Pulmonologist', department: 'Pulmonology & Respiratory Medicine' },
+  { name: 'Oncologist', department: 'Medical Oncology' },
+  {
+    name: 'Dermatologist',
+    department: 'Dermatology, Venereology & Cosmetology',
+  },
+  {
+    name: 'Ophthalmologist',
+    department: 'Ophthalmology & Vitreoretinal Surgery',
+  },
+  {
+    name: 'ENT Surgeon',
+    department: 'ENT (Otorhinolaryngology & Head-Neck Surgery)',
+  },
+  { name: 'Psychiatrist', department: 'Psychiatry & Behavioural Health' },
   { name: 'Endocrinologist', department: 'Endocrinology & Diabetology' },
   { name: 'Diabetologist', department: 'Endocrinology & Diabetology' },
-  { name: 'Rheumatologist', department: 'Rheumatology' },
-  { name: 'Dentist', department: 'Dental & Maxillofacial Surgery' },
-  { name: 'Physiotherapist', department: 'Physiotherapy & Rehabilitation' },
-  { name: 'Emergency Physician', department: 'Emergency & Trauma Medicine' },
-  { name: 'Intensivist', department: 'ICU / Critical Care' },
-  { name: 'Anaesthesiologist', department: 'Anaesthesiology' },
-  { name: 'Radiologist', department: 'Radiology & Imaging' },
-  { name: 'Pathologist', department: 'Pathology & Lab Medicine' },
+  { name: 'Rheumatologist', department: 'Rheumatology & Clinical Immunology' },
+  { name: 'Dentist', department: 'Dental, Oral & Maxillofacial Surgery' },
+  {
+    name: 'Physiotherapist',
+    department: 'Physiotherapy & Physical Rehabilitation',
+  },
+  {
+    name: 'Emergency Physician',
+    department: 'Emergency & Trauma Medicine (Casualty / A&E)',
+  },
+  {
+    name: 'Intensivist',
+    department: 'Intensive Care Unit (Medical ICU / MICU)',
+  },
+  { name: 'Anaesthesiologist', department: 'Anaesthesiology & Pain Medicine' },
+  {
+    name: 'Radiologist',
+    department: 'Radiology & Diagnostic Imaging (X-Ray, Ultrasound, CT, MRI)',
+  },
+  { name: 'Pathologist', department: 'Clinical Pathology & Biochemistry' },
   {
     name: 'Ayurvedic Physician',
-    department: 'Ayurveda & Integrative Medicine',
+    department: 'Ayurveda & Panchakarma',
   },
 ];
 export const SPECIALIZATION_NAMES = SPECIALIZATIONS.map((s) => s.name);
@@ -115,14 +226,15 @@ export const SPECIALIZATION_NAMES = SPECIALIZATIONS.map((s) => s.name);
 /** The departments patients look for: not the billing desk or medical records. */
 const PATIENT_DEPARTMENTS = [
   ...new Set([
-    ...DEPARTMENT_GROUPS[0].names,
+    ...DEPARTMENT_GROUPS.slice(0, 3).flatMap((g) => g.names),
+    ...DEPARTMENT_GROUPS[5].names,
     ...SPECIALIZATIONS.map((s) => s.department),
   ]),
 ];
 
 /** Other words staff type for a department, or patients search it by. */
 const ALSO: Record<string, string[]> = {
-  'General Medicine': [
+  'General Medicine (Internal Medicine)': [
     'Medicine',
     'Internal Medicine',
     'General',
@@ -134,21 +246,19 @@ const ALSO: Record<string, string[]> = {
   'Family Medicine': ['Family Doctor', 'Family Practice'],
   'General Surgery': ['Surgery', 'Surgeon', 'General Surgeon'],
   Cardiology: ['Cardio', 'Cardiac', 'Heart'],
-  'Cardiothoracic & Vascular Surgery': [
+  'Cardiothoracic & Vascular Surgery (CTVS)': [
     'CTVS',
     'Cardiac Surgery',
     'Cardiac Surgeon',
     'Heart Surgery',
     'Heart Surgeon',
-    'Vascular Surgery',
-    'Vascular Surgeon',
     'Thoracic Surgery',
   ],
   Neurology: ['Neuro', 'Brain', 'Nerve'],
   Neurosurgery: ['Brain Surgery', 'Brain Surgeon'],
-  Orthopaedics: ['Ortho', 'Orthopaedic', 'Bone', 'Joint Replacement'],
+  'Orthopaedics & Trauma Surgery': ['Ortho', 'Orthopaedic', 'Bone'],
   'Spine Surgery': ['Spine'],
-  'Obstetrics & Gynaecology': [
+  'Obstetrics & Gynaecology (OBG)': [
     'Gynaecology',
     'Gynaecologist',
     'Gynae',
@@ -159,48 +269,52 @@ const ALSO: Record<string, string[]> = {
     'Maternity',
     'Pregnancy',
   ],
-  'IVF & Reproductive Medicine': [
+  'IVF, Fertility & Assisted Reproduction': [
     'IVF',
     'Fertility',
     'Infertility',
     'Reproductive Medicine',
   ],
   Paediatrics: ['Paediatric', 'Child', 'Children'],
-  Neonatology: ['Newborn', 'NICU'],
-  'Nephrology & Dialysis': ['Nephrology', 'Dialysis', 'Kidney', 'Renal'],
-  Gastroenterology: ['Gastro', 'Stomach', 'Liver'],
-  Pulmonology: [
+  'Neonatology & NICU': ['Newborn', 'NICU'],
+  Nephrology: ['Kidney', 'Renal'],
+  'Gastroenterology & Hepatology': ['Gastro', 'Stomach', 'Liver'],
+  'Pulmonology & Respiratory Medicine': [
     'Chest',
     'Lung',
     'Respiratory',
     'Respiratory Medicine',
     'Chest Medicine',
   ],
-  Oncology: ['Cancer', 'Onco'],
-  Dermatology: ['Skin', 'Derma'],
-  Ophthalmology: ['Eye', 'Opthalmology'],
-  ENT: ['Ear Nose Throat', 'Ear Nose & Throat', 'Otorhinolaryngology'],
-  Psychiatry: ['Mental Health'],
+  'Medical Oncology': ['Cancer', 'Onco', 'Chemotherapy'],
+  'Dermatology, Venereology & Cosmetology': ['Skin', 'Derma'],
+  'Ophthalmology & Vitreoretinal Surgery': ['Eye', 'Opthalmology'],
+  'ENT (Otorhinolaryngology & Head-Neck Surgery)': [
+    'Ear Nose Throat',
+    'Ear Nose & Throat',
+    'Otorhinolaryngology',
+  ],
+  'Psychiatry & Behavioural Health': ['Mental Health'],
   'Endocrinology & Diabetology': [
     'Endocrinology',
     'Diabetology',
     'Diabetes',
     'Thyroid',
   ],
-  Rheumatology: ['Arthritis'],
-  Haematology: ['Haematologist'],
-  'Plastic & Reconstructive Surgery': [
+  'Rheumatology & Clinical Immunology': ['Arthritis'],
+  'Haematology & Bone Marrow Transplant': ['Haematologist'],
+  'Plastic, Reconstructive & Cosmetic Surgery': [
     'Plastic Surgery',
     'Plastic Surgeon',
     'Cosmetic Surgery',
   ],
-  'Dental & Maxillofacial Surgery': [
+  'Dental, Oral & Maxillofacial Surgery': [
     'Dental',
     'Dentistry',
     'Teeth',
     'Maxillofacial Surgery',
   ],
-  'Physiotherapy & Rehabilitation': [
+  'Physiotherapy & Physical Rehabilitation': [
     'Physiotherapy',
     'Physio',
     'Rehabilitation',
@@ -214,13 +328,8 @@ const ALSO: Record<string, string[]> = {
     'Dietician',
     'Diet',
   ],
-  'Ayurveda & Integrative Medicine': [
-    'Ayurveda',
-    'Ayurvedic',
-    'AYUSH',
-    'Integrative Medicine',
-  ],
-  'Emergency & Trauma Medicine': [
+  'Ayurveda & Panchakarma': ['Ayurveda', 'Ayurvedic'],
+  'Emergency & Trauma Medicine (Casualty / A&E)': [
     'Emergency',
     'Emergency Medicine',
     'Emergency & Trauma',
@@ -228,41 +337,51 @@ const ALSO: Record<string, string[]> = {
     'Casualty',
     'Trauma',
   ],
-  'ICU / Critical Care': [
+  'Intensive Care Unit (Medical ICU / MICU)': [
     'ICU',
     'Critical Care',
     'Intensive Care',
     'Intensive Care Unit',
   ],
-  Anaesthesiology: ['Anaesthesia', 'Anaesthetist', 'Anaesthetics'],
-  'Radiology & Imaging': ['Radiology', 'Imaging', 'X-Ray'],
-  'Pathology & Lab Medicine': [
+  'Anaesthesiology & Pain Medicine': [
+    'Anaesthesia',
+    'Anaesthetist',
+    'Anaesthetics',
+  ],
+  'Radiology & Diagnostic Imaging (X-Ray, Ultrasound, CT, MRI)': [
+    'Radiology',
+    'Imaging',
+    'X-Ray',
+  ],
+  'Clinical Pathology & Biochemistry': [
     'Pathology',
     'Laboratory',
     'Lab',
     'Lab Medicine',
   ],
-  'Blood Bank & Transfusion Medicine': ['Blood Bank', 'Transfusion Medicine'],
-  Pharmacy: ['Pharmacist'],
+  'Transfusion Medicine & Blood Bank': ['Blood Bank', 'Transfusion Medicine'],
+  'Pharmacy & Clinical Pharmacology': ['Pharmacist'],
   'Nursing Administration': ['Nursing', 'Nurse', 'Nurses', 'Staff Nurse'],
-  'Front Office & Reception': [
+  'Outpatient Department (OPD) & Front Office': [
     'Front Office',
     'Front Desk',
     'Reception',
     'Receptionist',
   ],
-  'Billing & Insurance (TPA)': [
+  'Billing, Accounts & Finance': [
     'Billing',
     'Billing & TPA',
     'Billing & Insurance',
+    'Finance',
     'Billing & Accounts',
-    'Insurance',
-    'TPA',
     'Accounts',
   ],
-  'Central Sterile Supply (CSSD)': ['CSSD', 'Central Sterile Supply'],
-  'Medical Records (MRD)': ['MRD', 'Medical Records'],
-  'HR & Administration': [
+  'Central Sterile Supply Department (CSSD)': [
+    'CSSD',
+    'Central Sterile Supply',
+  ],
+  'Medical Records Department (MRD) & Coding': ['MRD', 'Medical Records'],
+  'Human Resources, Security & Support Services': [
     'HR',
     'Human Resources',
     'HR & Admin',
@@ -270,7 +389,96 @@ const ALSO: Record<string, string[]> = {
     'Administration',
     'Administrator',
   ],
+  'Dialysis Unit (Haemodialysis & Peritoneal)': ['Dialysis', 'Haemodialysis'],
+  'Stroke & Neuro-Rehabilitation': ['Stroke', 'Stroke Unit'],
+  'Medical Endoscopy': ['Endoscopy'],
+  'Allergy & Asthma Care': ['Allergy', 'Asthma'],
+  'Geriatrics & Elderly Care': ['Geriatrics', 'Geriatrician', 'Elderly Care'],
+  'Vascular & Endovascular Surgery': ['Vascular Surgery', 'Vascular Surgeon'],
+  'Joint Replacement & Arthroplasty': [
+    'Joint Replacement',
+    'Knee Replacement',
+    'Hip Replacement',
+  ],
+  'Paediatric Intensive Care Unit (PICU)': ['PICU'],
+  'Surgical Intensive Care Unit (SICU)': ['SICU', 'Surgical ICU'],
+  'Coronary Care Unit (CCU / Cardiac ICU)': [
+    'CCU',
+    'Coronary Care',
+    'Cardiac ICU',
+  ],
+  'High Dependency Unit (HDU / Step-Down)': ['HDU', 'High Dependency Unit'],
+  'Operating Theatres (Main OT Complex)': [
+    'OT',
+    'Operation Theatre',
+    'Operating Theatre',
+    'Main OT',
+  ],
+  'Radiation Oncology & Radiotherapy': ['Radiotherapy', 'Radiation Oncology'],
+  'Integrative & Holistic Medicine (AYUSH)': [
+    'AYUSH',
+    'Integrative Medicine',
+    'Yoga',
+    'Naturopathy',
+  ],
+  'Insurance, TPA & Corporate Desk': ['Insurance', 'TPA', 'Insurance Desk'],
+  'Infection Prevention & Control (IPC)': ['IPC', 'Infection Control'],
+  'Quality Assurance & Accreditation (NABH / JCI / CQC)': [
+    'Quality',
+    'Quality Assurance',
+  ],
+  'Biomedical Engineering & Facility Maintenance': [
+    'Biomedical',
+    'Biomedical Engineering',
+    'Maintenance',
+  ],
 };
+
+/** Names from the shorter list this one replaced, still on some organisations' records. */
+const FORMER_NAMES: Record<string, string> = {
+  'Cardiothoracic & Vascular Surgery':
+    'Cardiothoracic & Vascular Surgery (CTVS)',
+  'General Medicine': 'General Medicine (Internal Medicine)',
+  Orthopaedics: 'Orthopaedics & Trauma Surgery',
+  'Obstetrics & Gynaecology': 'Obstetrics & Gynaecology (OBG)',
+  'IVF & Reproductive Medicine': 'IVF, Fertility & Assisted Reproduction',
+  Neonatology: 'Neonatology & NICU',
+  'Nephrology & Dialysis': 'Nephrology',
+  Urology: 'Urology & Andrology',
+  Gastroenterology: 'Gastroenterology & Hepatology',
+  Pulmonology: 'Pulmonology & Respiratory Medicine',
+  Oncology: 'Medical Oncology',
+  Dermatology: 'Dermatology, Venereology & Cosmetology',
+  Ophthalmology: 'Ophthalmology & Vitreoretinal Surgery',
+  ENT: 'ENT (Otorhinolaryngology & Head-Neck Surgery)',
+  Psychiatry: 'Psychiatry & Behavioural Health',
+  Rheumatology: 'Rheumatology & Clinical Immunology',
+  Haematology: 'Haematology & Bone Marrow Transplant',
+  'Plastic & Reconstructive Surgery':
+    'Plastic, Reconstructive & Cosmetic Surgery',
+  'Dental & Maxillofacial Surgery': 'Dental, Oral & Maxillofacial Surgery',
+  'Physiotherapy & Rehabilitation': 'Physiotherapy & Physical Rehabilitation',
+  'Ayurveda & Integrative Medicine': 'Ayurveda & Panchakarma',
+  'Emergency & Trauma Medicine': 'Emergency & Trauma Medicine (Casualty / A&E)',
+  'ICU / Critical Care': 'Intensive Care Unit (Medical ICU / MICU)',
+  Anaesthesiology: 'Anaesthesiology & Pain Medicine',
+  'Radiology & Imaging':
+    'Radiology & Diagnostic Imaging (X-Ray, Ultrasound, CT, MRI)',
+  'Pathology & Lab Medicine': 'Clinical Pathology & Biochemistry',
+  'Blood Bank & Transfusion Medicine': 'Transfusion Medicine & Blood Bank',
+  Pharmacy: 'Pharmacy & Clinical Pharmacology',
+  'Front Office & Reception': 'Outpatient Department (OPD) & Front Office',
+  'Billing & Insurance (TPA)': 'Billing, Accounts & Finance',
+  'Central Sterile Supply (CSSD)': 'Central Sterile Supply Department (CSSD)',
+  'Medical Records (MRD)': 'Medical Records Department (MRD) & Coding',
+  'HR & Administration': 'Human Resources, Security & Support Services',
+};
+
+/** Every other name a department is known by, its earlier standard one included. */
+const alsoCalled = (department: string): string[] => [
+  ...(ALSO[department] ?? []),
+  ...Object.keys(FORMER_NAMES).filter((n) => FORMER_NAMES[n] === department),
+];
 
 /** What two spellings of one name share: "Orthopedics", "ORTHOPAEDICS" and "orthopaedics ". */
 export const nameKey = (text: string) =>
@@ -284,11 +492,15 @@ export const nameKey = (text: string) =>
 const DEPARTMENT_BY_KEY = new Map(
   STANDARD_DEPARTMENTS.map((d) => [nameKey(d), d]),
 );
+const FORMER_BY_KEY = new Map(
+  Object.entries(FORMER_NAMES).map(([was, now]) => [nameKey(was), now]),
+);
 const DEPARTMENT_BY_WORD = new Map([
   ...Object.entries(ALSO).flatMap(([d, words]) =>
     words.map((w) => [nameKey(w), d] as const),
   ),
   ...SPECIALIZATIONS.map((s) => [nameKey(s.name), s.department] as const),
+  ...FORMER_BY_KEY,
   ...DEPARTMENT_BY_KEY,
 ]);
 const SPECIALIZATION_BY_KEY = new Map(
@@ -299,10 +511,15 @@ const SPECIALIZATION_BY_KEY = new Map(
 export const likelyDepartment = (text: string): string | null =>
   DEPARTMENT_BY_WORD.get(nameKey(text)) ?? null;
 
+/** The standard department an earlier standard name became. */
+export const renamedDepartment = (text: string): string | null =>
+  FORMER_BY_KEY.get(nameKey(text)) ?? null;
+
 const ACRONYMS = new Set(
   (
-    'CCU CSSD CT CTVS ECG EEG ENT ER HDU HIV HR ICU IPD IT IVF MRD MRI ' +
-    'NICU OBG OBGYN OPD OT PACU PICU TB TPA USG AYUSH'
+    'AMU CCU CSSD CT CTVS ECG EEG EMG ENT EPAU ER HDU HIV HR ICU IPC IPD IT ' +
+    'IVF MICU MRD MRI NCV NICU OBG OBGYN OPD OT PACU PET PFT PICU SDEC SICU ' +
+    'TB TMT TPA USG AYUSH'
   ).split(' '),
 );
 const SMALL_WORDS = new Set(['and', 'at', 'for', 'in', 'of', 'the', 'to']);
@@ -334,6 +551,10 @@ export function departmentName(text: string, own: string[] = []): string {
     tidyName(text)
   );
 }
+
+/** A doctor's specialization: the standard spelling if it has one, else title case. */
+export const specializationName = (text: string): string =>
+  SPECIALIZATION_BY_KEY.get(nameKey(text)) ?? tidyName(text);
 
 /** A list of departments, each named as it's stored and without repeats. */
 export const departmentNames = (texts: string[]) => [
@@ -391,7 +612,7 @@ export function searchTerms(text: string) {
       departments.add(s.department);
     }
   for (const d of PATIENT_DEPARTMENTS)
-    if ([d, ...(ALSO[d] ?? [])].some(means)) {
+    if ([d, ...alsoCalled(d)].some(means)) {
       departments.add(d);
       for (const s of SPECIALIZATIONS)
         if (s.department === d) doctors.add(s.name);
@@ -401,7 +622,7 @@ export function searchTerms(text: string) {
     /** As a clinic's specialty or a hospital's department. */
     names: [
       ...doctors,
-      ...[...departments].flatMap((d) => [d, ...(ALSO[d] ?? [])]),
+      ...[...departments].flatMap((d) => [d, ...alsoCalled(d)]),
     ].map(wholeName),
     /** As the specialization of a doctor on the staff. */
     doctors: [...doctors],

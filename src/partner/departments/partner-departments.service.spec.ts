@@ -119,14 +119,14 @@ describe('PartnerDepartmentsService', () => {
         name: 'Emergency',
         listed: true,
         people: 0,
-        suggestion: 'Emergency & Trauma Medicine',
+        suggestion: 'Emergency & Trauma Medicine (Casualty / A&E)',
         untidy: false,
       },
       {
         name: 'hr',
         listed: false,
         people: 1,
-        suggestion: 'HR & Administration',
+        suggestion: 'Human Resources, Security & Support Services',
         untidy: true,
       },
     ]);
@@ -146,17 +146,17 @@ describe('PartnerDepartmentsService', () => {
 
   it('picks the standard name instead of adding a second spelling', async () => {
     const { service, actor, provider } = setup([]);
-    expect(await service.add(actor, { name: 'orthopedics' })).toEqual({
-      name: 'Orthopaedics',
+    expect(await service.add(actor, { name: 'pediatrics' })).toEqual({
+      name: 'Paediatrics',
       status: 'existing',
     });
-    expect(provider.departments).toEqual(['Orthopaedics']);
+    expect(provider.departments).toEqual(['Paediatrics']);
   });
 
   it('asks before adding a name that means a standard department', async () => {
     const { service, actor, provider } = setup([]);
     expect(await service.add(actor, { name: 'nicu' })).toEqual({
-      name: 'Neonatology',
+      name: 'Neonatology & NICU',
       status: 'similar',
     });
     expect(provider.departments).toEqual([]);
@@ -242,6 +242,15 @@ describe('staffDepartment', () => {
     expect(p.save).not.toHaveBeenCalled();
   });
 
+  it("keeps an earlier standard name on an organisation's list, and moves others to the new one", async () => {
+    const has = provider(['ENT']);
+    expect(await staffDepartment(has.doc, 'ent')).toBe('ENT');
+    const hasNot = provider([]);
+    expect(await staffDepartment(hasNot.doc, 'ENT')).toBe(
+      'ENT (Otorhinolaryngology & Head-Neck Surgery)',
+    );
+  });
+
   it('refuses a name that was never added', async () => {
     const { p, doc } = provider([]);
     await expect(staffDepartment(doc, 'heart wing')).rejects.toThrow(
@@ -254,7 +263,7 @@ describe('staffDepartment', () => {
 it("offers a diagnostic centre only what it has of a hospital's departments", () => {
   const lab = departmentGroups(OrgType.DIAGNOSTIC).flatMap((g) => g.names);
   const hospital = departmentGroups(OrgType.HOSPITAL).flatMap((g) => g.names);
-  expect(hospital).toHaveLength(43);
+  expect(hospital).toHaveLength(105);
   expect(hospital).toEqual(expect.arrayContaining(lab));
   expect(lab).not.toContain('Cardiology');
 });
